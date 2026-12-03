@@ -109,6 +109,38 @@ npm config set registry https://registry.npmmirror.com
 
 **推荐**：公共协议变更走 `master`，避免两条分支互相 merge 形成菊花链。
 
+### 4.1 什么时候需要同步
+
+判断口诀：**“我的改动会不会让另一侧编译失败或运行报错？”** 会 → 立即同步；只是“想用另一侧的新功能” → 按需同步。
+
+| 改动类型 | 是否必须同步 | 时机 | 方式 |
+|---|---|---|---|
+| `protocol/`（消息 schema、接口字段） | ✅ 必须 | **改完立即** | 先合 `master`，两侧再 `merge master` |
+| 共享配置（`docker/`、`requirements-dev.txt`、依赖版本） | ✅ 必须 | 当天 | 合 `master` |
+| 公共工具（`tools/` 下脚本） | ⚠️ 需要 | 使用前 | 合 `master` 或直接 merge 对方分支 |
+| 数据格式约定（CSV 列名、manifest 字段） | ✅ 必须 | 改完立即 | 合 `master`，并同步更新 `docs/` |
+| `docs/` 文档 | 可选 | 每周或查阅前 | merge |
+| `README.md` / `TASKS.md` | 可选 | 每周 | merge |
+| 各自专属目录（`spatial_viz_web/`、`data_replay/`、`keyboard_*`） | ❌ 不需要 | — | — |
+| 未完成的中间状态 | ❌ 不要同步 | — | 等阶段完成再推 |
+
+### 4.2 推荐节奏
+
+| 频率 | 动作 |
+|---|---|
+| 每天开工 | 各自 `git pull --rebase` |
+| 每天收工 | 各自 `git push`，保证远程是最新 |
+| 接口/协议变更时 | 立即走 `master` 中转，通知另一侧 |
+| 每周一次 | 两侧 `git merge master`，清理分叉 |
+| 演示 / 发版前 | 全量对齐 + 回归测试 |
+
+**不要做的事**：
+
+- ❌ 两条功能分支互相直接 merge（会形成菊花链，历史难读）
+- ❌ 连续多天只本地提交不推送（丢失风险 + 冲突积累）
+- ❌ 在未完成的功能中间态推送（另一侧拉到会编译失败）
+- ❌ 两侧同时修改同一个公共文件（必然冲突）
+
 ```bash
 # 示例：protocol 变更流程
 cd ws/local-web && git add protocol/ && git commit -m "feat(protocol): ..."
