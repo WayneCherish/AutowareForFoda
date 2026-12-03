@@ -1,0 +1,12 @@
+{
+  "protocol": "spatial-viz/1.0",
+  "type": "subscribe",
+  "streams": [
+    { "name": "lidar:front", "type": "pointcloud", "qos": "best_effort/1", "maxHz": 10 },
+    { "name": "lidar:left", "type": "pointcloud", "qos": "best_effort/1", "maxHz": 10 },
+    { "name": "cam:front", "type": "image", "qos": "reliable/1", "maxHz": 10 },
+    { "name": "objects", "type": "objects", "qos": "reliable/1" },
+    { "name": "planning", "type": "trajectory", "qos": "reliable/1" },
+    { "name": "ego", "type": "ego", "qos": "reliable/1" }
+  ]
+}

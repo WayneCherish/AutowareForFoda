@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://autoware.local/spatial-viz/protocol/v1/text-message.schema.json",
+  "title": "spatial-viz 文本控制消息 v1.0",
+  "description": "WebSocket 文本帧。二进制数据帧固定 36 字节头，见 spatial_viz_web/src/protocol.ts。",
+  "type": "object",
+  "required": ["protocol", "type"],
+  "properties": {
+    "protocol": { "const": "spatial-viz/1.0" },
+    "type": { "enum": ["hello", "subscribe", "ack", "error", "status"] },
+    "requestId": { "type": "string" },
+    "streams": {
+      "type": "array",
+      "description": "subscribe 消息的订阅流列表",
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "enum": ["pointcloud", "objects", "trajectory", "ego", "image", "map"] },
+          "qos": { "type": "string" },
+          "maxHz": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "additionalProperties": true
+      }
+    },
+    "ok": { "type": "boolean" },
+    "state": { "enum": ["ok", "degraded", "error"] },
+    "message": { "type": "string" },
+    "frameCount": { "type": "integer", "minimum": 0 },
+    "frameRateHz": { "type": "number", "exclusiveMinimum": 0 },
+    "droppedFrames": { "type": "integer", "minimum": 0 },
+    "capabilities": { "type": "array", "items": { "type": "string" } }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "subscribe" } } },
+      "then": { "required": ["streams"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "ack" } } },
+      "then": { "required": ["requestId", "ok"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "error" } } },
+      "then": { "required": ["message"] }
+    }
+  ],
+  "additionalProperties": true
+}

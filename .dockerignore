@@ -1,0 +1,9 @@
+build
+install
+log
+**/__pycache__
+spatial_viz_web/node_modules
+spatial_viz_web/dist
+spatial_viz_web/public/dataset
+*.pcd
+*.mp4

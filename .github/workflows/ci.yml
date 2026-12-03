@@ -1,0 +1,57 @@
+name: ci
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+
+jobs:
+  cpp:
+    name: C++ 构建与测试
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装依赖
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            libyaml-cpp-dev ros-jazzy-ament-cmake-gtest
+          rm -rf /var/lib/apt/lists/*
+      - name: colcon build
+        run: |
+          . /opt/ros/jazzy/setup.sh
+          colcon build --packages-select data_replay \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release
+      - name: colcon test
+        run: |
+          . /opt/ros/jazzy/setup.sh
+          colcon test --packages-select data_replay
+          colcon test-result --verbose
+
+  web:
+    name: 前端类型检查、测试与构建
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: spatial_viz_web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: spatial_viz_web/.nvmrc
+          cache: npm
+          cache-dependency-path: spatial_viz_web/package-lock.json
+      - name: npm ci
+        run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: 单元测试
+        run: npm test
+      - name: 生产构建
+        run: npm run build
+      - name: 上传 dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: spatial-viz-web-dist
+          path: spatial_viz_web/dist
+          retention-days: 7

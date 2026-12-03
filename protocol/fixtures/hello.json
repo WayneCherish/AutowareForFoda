@@ -1,0 +1,8 @@
+{
+  "protocol": "spatial-viz/1.0",
+  "type": "hello",
+  "client": "browser",
+  "session": "demo",
+  "capabilities": ["binary-frames", "map-chunks", "rgb-fusion"],
+  "requestedBaseFrame": "map"
+}

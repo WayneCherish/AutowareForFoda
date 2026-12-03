@@ -1,0 +1,8 @@
+{
+  "protocol": "spatial-viz/1.0",
+  "type": "status",
+  "state": "ok",
+  "frameCount": 48,
+  "frameRateHz": 10,
+  "droppedFrames": 0
+}

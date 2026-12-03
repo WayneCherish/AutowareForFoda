@@ -1,0 +1,29 @@
+{
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/../../build/data_replay/compile_commands.json",
+  "C_Cpp.default.cppStandard": "c++17",
+  "C_Cpp.default.cStandard": "c11",
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/**",
+    "/opt/ros/jazzy/include/**",
+    "/usr/include/**"
+  ],
+  "C_Cpp.intelliSenseEngine": "default",
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/install/**": true,
+    "**/log/**": true,
+    "**/node_modules/**": true,
+    "**/dist/**": true,
+    "**/public/dataset/**": true
+  },
+  "search.exclude": {
+    "**/build": true,
+    "**/install": true,
+    "**/log": true,
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/public/dataset": true
+  },
+  "typescript.tsdk": "spatial_viz_web/node_modules/typescript/lib",
+  "terminal.integrated.defaultProfile.linux": "bash"
+}

@@ -1,0 +1,6 @@
+{
+  "protocol": "spatial-viz/1.0",
+  "type": "ack",
+  "requestId": "sub-1",
+  "ok": true
+}

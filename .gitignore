@@ -3,3 +3,10 @@ install/
 log/
 __pycache__/
 *.pyc
+*.pcd
+*.mp4
+spatial_viz_web/public/dataset/
+spatial_viz_web/node_modules/
+spatial_viz_web/dist/
+spatial_viz_web/.vite/
+*.log

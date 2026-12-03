@@ -1,0 +1,7 @@
+{
+  "protocol": "spatial-viz/1.0",
+  "type": "error",
+  "requestId": "sub-1",
+  "message": "stream lidar:front 不可用：未收到 PointCloud2",
+  "code": "stream_unavailable"
+}

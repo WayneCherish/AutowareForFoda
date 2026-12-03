@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Autoware 空间可视化 · Dummy 数据回放</title>
+  <link rel="stylesheet" href="./src/styles/app.css" />
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>SPATIAL VIEW</strong>
+      <span class="sub">Autoware 数据回放 · 无 RViz</span>
+    </div>
+    <div class="meta" id="dataset-meta">正在加载数据集…</div>
+  </header>
+
+  <aside class="panel" id="layers">
+    <div class="panel-title">图层</div>
+    <div id="layer-list" class="layer-list"></div>
+    <div class="panel-title">显示</div>
+    <label class="row">
+      <span>点云配色</span>
+      <select id="color-mode">
+        <option value="height">按高度</option>
+        <option value="sensor">按传感器</option>
+        <option value="fusion">图像融合（RGB）</option>
+      </select>
+    </label>
+    <label class="row">
+      <span>图像不透明度</span>
+      <input id="image-opacity" type="range" min="0" max="1" step="0.05" value="0.3" />
+    </label>
+    <label class="row">
+      <span>点大小</span>
+      <input id="point-size" type="range" min="0.03" max="0.5" step="0.01" value="0.09" />
+    </label>
+    <div class="panel-title">目标图例</div>
+    <div class="legend">
+      <span><i style="background:#4fa3ff"></i>车辆</span>
+      <span><i style="background:#d19a66"></i>卡车</span>
+      <span><i style="background:#ff9f43"></i>行人</span>
+      <span><i style="background:#ff6b6b"></i>锥桶</span>
+    </div>
+  </aside>
+
+  <section class="hud" id="hud">
+    <div><span>帧</span><b id="stat-frame">-</b></div>
+    <div><span>时间戳</span><b id="stat-stamp">-</b></div>
+    <div><span>可见点</span><b id="stat-points">-</b></div>
+    <div><span>渲染</span><b id="stat-fps">-</b></div>
+  </section>
+
+  <footer class="timeline">
+    <button id="btn-play" class="btn primary" title="播放/暂停">▶</button>
+    <button id="btn-prev" class="btn" title="上一帧">◀|</button>
+    <button id="btn-next" class="btn" title="下一帧">|▶</button>
+    <label class="rate">
+      <span>倍速</span>
+      <select id="rate">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+    </label>
+    <input id="scrub" type="range" min="0" max="0" step="1" value="0" />
+    <div class="time" id="time-label">0.00 s</div>
+    <label class="row inline">
+      <input id="follow" type="checkbox" checked />
+      <span>跟随自车</span>
+    </label>
+  </footer>
+
+  <div class="status" id="status">正在加载数据集…</div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
