@@ -331,3 +331,29 @@ RTK 设备 →(串口/网络 NMEA)→ nmea_navsat_driver → /fix(NavSatFix)
 - 独立分支提交，不碰 keyboard / data_replay / web-viz 专属文件。
 - 阶段推进前跑验收命令；细节先查本机安装版本，不凭记忆编参数。
 - 定位/投影/消息类型先用 `ros2 interface show`、`ros2 pkg list` 验证再写代码。
+
+### 11.1 编译唯一性（重要）
+
+本仓库用 worktree 分出多条开发线，`keyboard_speed_controller` / `keyboard_speed_control`
+在 `src/local`（数据工作区）和 `src/local-rtk`（本 RTK 工作区）**各有一份**。
+colcon 不允许同名包被同时发现，编译前必须屏蔽另一侧：
+
+```bash
+# 🐳 做 RTK 开发时：屏蔽数据工作区的 keyboard，只保留本工作区的
+touch /home/aw/ws/autoware/src/local/keyboard_speed_controller/COLCON_IGNORE
+touch /home/aw/ws/autoware/src/local/keyboard_speed_control/COLCON_IGNORE
+
+# 🐳 编译（在 autoware 工作空间根）
+cd /home/aw/ws/autoware
+colcon build --symlink-install \
+  --packages-select keyboard_speed_controller rtk_map rtk_localization rtk_planner \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+# 🐳 回到数据工作区开发时：反过来屏蔽本工作区
+rm  /home/aw/ws/autoware/src/local/keyboard_speed_controller/COLCON_IGNORE
+rm  /home/aw/ws/autoware/src/local/keyboard_speed_control/COLCON_IGNORE
+touch /home/aw/ws/autoware/src/local-rtk/keyboard_speed_controller/COLCON_IGNORE
+touch /home/aw/ws/autoware/src/local-rtk/keyboard_speed_control/COLCON_IGNORE
+```
+
+规则：**同一时刻，全工作空间内同名包只允许一份未被 COLCON_IGNORE 屏蔽。**
