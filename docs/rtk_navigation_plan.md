@@ -30,6 +30,46 @@
 
 ---
 
+### 1.1 为什么自研 waypoint（而非直接上 lanelet2）
+
+| 原因 | 说明 |
+|---|---|
+| 需求天然匹配 | 「采集地图、编辑关键点位、GPS→XY、20cm 插值、RViz 按钮」都是 waypoint 思路，lanelet2 没有对应概念 |
+| 制作成本低 | lanelet2 需要带**车道拓扑 + 交通规则**的高精地图（`.osm`），制作/学习成本高；waypoint 只需折线 + 点位 |
+| 场景适配 | 园区 / 场站 / 港口等路线相对固定、结构化程度低的场景，waypoint 已足够 |
+| 业务逻辑易定制 | 站点停靠、闸机等待、汇入、倒车等业务规则，在 waypoint 上直接挂 POI 即可，不必改 behavior_path_planner |
+| 依赖解耦 | 不依赖 behavior_path_planner 对 lanelet2 拓扑质量的强约束，调试链路短 |
+| 渐进式 | 先把 RTK + waypoint 跑通验证，后续按需再升级（见 §1.2） |
+
+### 1.2 后续转 lanelet2 的可行性
+
+**结论：可行，且大部分工作可复用。** 关键在于**接口抽象**——只要 `map_loader` 与规划输出保持「`/planning/trajectory` + `pose`」这一契约不变，换地图/规划时下游零改动。
+
+| 层 | 转 lanelet2 后是否复用 |
+|---|---|
+| 定位（RTK / gnss_poser） | ✅ 完全复用，**不必回到 NDT** |
+| 控制（pure_pursuit / mpc） | ✅ 完全复用 |
+| 门控 / 仿真 / 车辆模型 | ✅ 完全复用 |
+| RViz 交互（暂停/设起点/闸机） | ✅ 大部分复用（改挂到 behavior 接口） |
+| 地图 | ❌ 需重做为 lanelet2 `.osm` |
+| 规划 | ❌ waypoint_follower → behavior_path_planner |
+
+**迁移时需要补的工作**：
+
+1. 用 JOSM 或自研工具把 waypoint 路径 + lane 段 + POI 转成 lanelet2 `.osm`（含车道拓扑、交规元素）。
+   - waypoint 的 20cm centerline 可直接作为 lanelet 中心线参考；POI 映射为 regulatory element。
+2. 规划切换到 `behavior_path_planner`，接入 mission_planning。
+3. 地图/定位坐标系保持一致（都走 `map` 帧 + 同一投影原点）。
+
+**为降低迁移成本，当前开发遵守两条抽象约定**：
+
+- `rtk_map` 对外只暴露「waypoint 数组 + POI 查询」，不暴露内部 YAML 细节，便于日后换成 lanelet2 loader。
+- `rtk_planner` 输出标准 `autoware_planning_msgs/Trajectory`，与 behavior_path_planner 输出同型，下游无感。
+
+**主要风险**：lanelet2 地图制作是最大工作量；behavior_path_planner 对地图拓扑质量敏感，需充分验证。
+
+---
+
 ## 2. 系统架构
 
 ```
