@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  RTK 仿真启动：复用 Autoware 控制/门控/仿真层，但
+    1) 不加载点云地图（无 /map/pointcloud_map，无 NDT）；
+    2) 只加载 lanelet2 矢量地图（供 routing / behavior 使用）；
+    3) 用 rtk_sim_pose 把仿真 ground truth 加 RTK 噪声后发布到
+       /localization/pose_estimator/pose_with_covariance。
+
+  与 keyboard_demo 的差异：地图加载替换、定位源替换；控制算法/门控复用，
+  档位由 RTK 路线方向直接决策。
+-->
+<launch>
+  <arg name="map_path" description="lanelet2 地图目录（无需 pointcloud_map.pcd）"/>
+  <arg name="vehicle_model" default="sample_vehicle" description="vehicle model name"/>
+  <arg name="sensor_model" default="sample_sensor_kit" description="sensor model name"/>
+  <arg name="data_path" default="$(env HOME)/autoware_data/ml_models" description="packages data and artifacts directory path"/>
+  <arg name="lanelet2_map_file" default="lanelet2_map.osm" description="lanelet2 map file name"/>
+  <arg name="planning_module_preset" default="default" description="planning module preset"/>
+  <arg name="control_module_preset" default="default" description="control module preset"/>
+  <arg name="launch_planning" default="true" description="launch upstream planning modules"/>
+  <arg name="diagnostic_graph_aggregator_graph_path" default="$(find-pkg-share autoware_launch)/config/system/diagnostics/autoware-main.yaml" description="diagnostic graph config"/>
+
+  <!-- RTK 仿真噪声 -->
+  <arg name="noise_stddev_m" default="0.015" description="RTK 水平位置噪声标准差（m），1-2cm 量级"/>
+  <arg name="noise_seed" default="-1" description="噪声随机种子，-1 表示随机"/>
+
+  <!-- 仿真/系统 -->
+  <arg name="launch_dummy_doors" default="true"/>
+  <arg name="launch_system_monitor" default="false"/>
+  <arg name="launch_dummy_diag_publisher" default="true"/>
+  <arg name="initial_engage_state" default="true" description="/vehicle/engage state after starting Autoware"/>
+  <!-- tier4_simulator_component.launch.xml 内部引用该变量，需在父上下文声明 -->
+  <arg name="scenario_simulation" default="false"/>
+
+  <!-- 仿真感知 -->
+  <arg name="perception/enable_detection_failure" default="true"/>
+  <arg name="perception/enable_object_recognition" default="true"/>
+  <arg name="perception/use_base_link_z" default="true"/>
+  <arg name="dummy_traffic_light_mode" default="empty"/>
+  <arg name="sensing/visible_range" default="300.0"/>
+
+  <!-- RViz -->
+  <arg name="launch_rviz" default="true" description="launch rviz"/>
+  <arg name="rviz_config" default="$(find-pkg-share rtk_demos)/rviz/rtk_simulation.rviz"/>
+
+  <!-- 1) Autoware 栈：关闭地图/感知/定位，API 稍后单独拉起 -->
+  <include file="$(find-pkg-share autoware_launch)/launch/autoware.launch.xml">
+    <arg name="map_path" value="$(var map_path)"/>
+    <arg name="vehicle_model" value="$(var vehicle_model)"/>
+    <arg name="sensor_model" value="$(var sensor_model)"/>
+    <arg name="data_path" value="$(var data_path)"/>
+    <arg name="planning_module_preset" value="$(var planning_module_preset)"/>
+    <arg name="control_module_preset" value="$(var control_module_preset)"/>
+    <arg name="launch_planning" value="$(var launch_planning)"/>
+    <arg name="launch_control" value="false"/>
+
+    <arg name="launch_map" value="false"/>
+    <arg name="launch_sensing" value="false"/>
+    <arg name="launch_localization" value="false"/>
+    <arg name="launch_perception" value="false"/>
+    <arg name="launch_api" value="false"/>
+
+    <arg name="launch_vehicle_interface" value="false"/>
+    <arg name="system_run_mode" value="planning_simulation"/>
+    <arg name="launch_system_monitor" value="$(var launch_system_monitor)"/>
+    <arg name="launch_dummy_diag_publisher" value="$(var launch_dummy_diag_publisher)"/>
+    <arg name="diagnostic_graph_aggregator_graph_path" value="$(var diagnostic_graph_aggregator_graph_path)"/>
+
+    <arg name="lanelet2_map_file" value="$(var lanelet2_map_file)"/>
+    <arg name="rviz" value="false"/>
+    <arg name="enable_all_modules_auto_mode" value="false"/>
+    <arg name="is_simulation" value="true"/>
+  </include>
+
+  <!-- RTK 控制链：复用原控制/门控，仅将门控档位输出隔离；
+       rtk_waypoint_follower 根据路线正/反方向直接发布仿真档位。 -->
+  <include file="$(find-pkg-share autoware_control_launch)/launch/control.launch.xml">
+    <arg name="module_preset" value="$(var control_module_preset)"/>
+    <arg name="vehicle_model" value="$(var vehicle_model)"/>
+    <arg name="output_gear_cmd" value="/control/vehicle_cmd_gate/gear_cmd"/>
+  </include>
+
+  <!-- 2) 只加载 lanelet2：use_pointcloud_map=false -->
+  <include file="$(find-pkg-share autoware_launch)/launch/components/component_map.launch.xml">
+    <arg name="map_path" value="$(var map_path)"/>
+    <arg name="lanelet2_map_file" value="$(var lanelet2_map_file)"/>
+    <arg name="use_pointcloud_map" value="false"/>
+    <arg name="use_lanelet2_map" value="true"/>
+    <arg name="use_map_projection" value="true"/>
+    <arg name="use_map_tf_generator" value="true"/>
+    <arg name="use_map_hash_generator" value="false"/>
+  </include>
+
+  <!-- 3) AD API（RoutePanel / 目标点需要）+ RViz adaptors
+          initial pose 的高度拟合改为 vector_map，避免依赖点云地图。 -->
+  <include file="$(find-pkg-share tier4_autoware_api_launch)/launch/autoware_api.launch.xml">
+    <arg name="launch_default_adapi" value="true"/>
+    <arg name="launch_rviz_adaptors" value="false"/>
+    <arg name="launch_evaluation_adapter" value="false"/>
+  </include>
+  <include file="$(find-pkg-share autoware_adapi_adaptors)/launch/rviz_adaptors.launch.xml">
+    <arg name="rviz_initial_pose_auto_fix_target" value="vector_map"/>
+  </include>
+
+  <!-- 4) 仿真器（motion_publish_mode=full_motion，ground truth 走 debug 话题） -->
+  <include file="$(find-pkg-share autoware_launch)/launch/components/tier4_simulator_component.launch.xml">
+    <arg name="launch_dummy_vehicle" value="true"/>
+    <arg name="launch_fault_injection" value="false"/>
+    <arg name="localization_sim_mode" value="api"/>
+    <arg name="launch_dummy_doors" value="$(var launch_dummy_doors)"/>
+    <arg name="launch_scenario_simulator_v2_adapter" value="false"/>
+    <arg name="vehicle_model" value="$(var vehicle_model)"/>
+    <arg name="initial_engage_state" value="$(var initial_engage_state)"/>
+    <arg name="vehicle_info_param_file" value="$(find-pkg-share $(var vehicle_model)_description)/config/vehicle_info.param.yaml"/>
+    <arg name="raw_vehicle_cmd_converter_param_path" value="$(find-pkg-share autoware_launch)/config/vehicle/raw_vehicle_cmd_converter/raw_vehicle_cmd_converter.param.yaml"/>
+  </include>
+
+  <!-- 5) 仿真感知（dummy perception / occupancy grid） -->
+  <include file="$(find-pkg-share autoware_launch)/launch/planning_simulator/perception_simulation.launch.xml">
+    <arg name="launch_dummy_perception" value="true"/>
+    <arg name="perception/enable_detection_failure" value="$(var perception/enable_detection_failure)"/>
+    <arg name="perception/enable_object_recognition" value="$(var perception/enable_object_recognition)"/>
+    <arg name="perception/use_base_link_z" value="$(var perception/use_base_link_z)"/>
+    <arg name="dummy_traffic_light_mode" value="$(var dummy_traffic_light_mode)"/>
+    <arg name="sensing/visible_range" value="$(var sensing/visible_range)"/>
+    <arg name="launch_occupancy_grid_map" value="true"/>
+  </include>
+
+  <!-- 6) RTK 仿真定位源 -->
+  <node pkg="rtk_localization" exec="rtk_sim_pose" name="rtk_sim_pose" output="screen">
+    <param name="noise_stddev_m" value="$(var noise_stddev_m)"/>
+    <param name="noise_seed" value="$(var noise_seed)"/>
+  </node>
+
+  <!-- 7) RViz -->
+  <node pkg="rviz2" exec="rviz2" name="rviz2" args="-d $(var rviz_config)" if="$(var launch_rviz)" output="screen">
+    <param from="$(find-pkg-share $(var vehicle_model)_description)/config/vehicle_info.param.yaml"/>
+    <env name="XDG_CONFIG_HOME" value="/home/aw/ws/.config"/>
+  </node>
+</launch>

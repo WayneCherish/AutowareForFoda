@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  阶段 3 集成启动：RTK lanelet-only 仿真 + waypoint 轨迹发布。
+
+  - 关闭上游 planning（launch_planning=false），/planning/trajectory 只由
+    rtk_waypoint_follower 发布，控制层直接跟踪 waypoint 地图。
+  - lanelet2 地图仅用于仿真/API；轨迹坐标来自 waypoint 地图（frame=map）。
+-->
+<launch>
+  <arg name="map_path" description="lanelet2 地图目录（仿真/API 使用）"/>
+  <arg name="waypoint_map" description="RTK waypoint 地图 YAML 路径"/>
+  <arg name="waypoint_interval_m" default="0.20" description="waypoint 插值间距（m）"/>
+  <arg name="publish_rate_hz" default="10.0" description="轨迹发布频率（Hz）"/>
+  <arg name="frame_id" default="map" description="轨迹坐标系"/>
+  <arg name="launch_rviz" default="true" description="launch rviz"/>
+  <arg name="rviz_config" default="$(find-pkg-share rtk_demos)/rviz/rtk_simulation.rviz"/>
+  <arg name="diagnostic_graph_aggregator_graph_path" default="$(find-pkg-share rtk_demos)/config/diagnostics/rtk-main.yaml" description="RTK 专用诊断图（不要求上游 planning）"/>
+
+  <include file="$(find-pkg-share rtk_demos)/launch/rtk_simulation.launch.xml">
+    <arg name="map_path" value="$(var map_path)"/>
+    <arg name="launch_planning" value="false"/>
+    <arg name="diagnostic_graph_aggregator_graph_path" value="$(var diagnostic_graph_aggregator_graph_path)"/>
+    <arg name="launch_rviz" value="$(var launch_rviz)"/>
+    <arg name="rviz_config" value="$(var rviz_config)"/>
+  </include>
+
+  <node pkg="rtk_planner" exec="rtk_waypoint_follower" name="rtk_waypoint_follower" output="screen">
+    <param name="map_path" value="$(var waypoint_map)"/>
+    <param name="waypoint_interval_m" value="$(var waypoint_interval_m)"/>
+    <param name="publish_rate_hz" value="$(var publish_rate_hz)"/>
+    <param name="frame_id" value="$(var frame_id)"/>
+  </node>
+</launch>

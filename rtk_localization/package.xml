@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>rtk_localization</name>
+  <version>0.1.0</version>
+  <description>
+    RTK 定位：仿真 ground truth 加噪 pose / 实车 NMEA→gnss_poser 接入，输出 map 帧定位。
+  </description>
+  <maintainer email="liuwei36@outlook.com">wayne</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>geometry_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

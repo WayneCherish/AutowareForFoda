@@ -1,0 +1,8 @@
+<library path="rtk_rviz_plugin">
+  <class
+    name="rtk_rviz_plugin/RtkNavPanel"
+    type="rtk_rviz_plugin::RtkNavPanel"
+    base_class_type="rviz_common::Panel">
+    <description>RTK waypoint 导航面板（骨架）</description>
+  </class>
+</library>
