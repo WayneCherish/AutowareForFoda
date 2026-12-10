@@ -147,6 +147,10 @@ RtkNavPanel::RtkNavPanel(QWidget * parent) : rviz_common::Panel(parent)
   map_combo_->setMinimumContentsLength(20);
   // 实际列表由 /rtk_nav/map_list 填充：follower 扫描地图目录并对每个 YAML 做可用性检测。
   map_combo_->addItem("waiting for map list...", QString());
+  // activated 只在用户操作时触发；此后不再被 1 Hz 状态刷新拉回当前地图。
+  connect(
+    map_combo_, QOverload<int>::of(&QComboBox::activated), this,
+    [this](int) { map_user_selection_ = true; });
   map_layout->addWidget(map_combo_);
   apply_map_button_ = new QPushButton("Apply map");
   map_layout->addWidget(apply_map_button_);
@@ -236,7 +240,10 @@ void RtkNavPanel::onInitialize()
           const QString map_file = status.value("map_file").toString();
           if (!map_file.isEmpty()) {
             map_file_ = map_file.toStdString();
-            select_map_by_file(map_file);
+            // 用户正在挑选时不要抢回当前地图，否则来不及点 Apply 就被重置。
+            if (!map_user_selection_) {
+              select_map_by_file(map_file);
+            }
           }
           update_controls();
           update_gate_button(gate_left_button_, left_gate_state_);
@@ -411,6 +418,7 @@ void RtkNavPanel::update_map_combo(const QString & json)
     return;
   }
 
+  const QString previous = map_combo_->currentData().toString();
   map_combo_->clear();
   for (const auto & value : maps) {
     const auto entry = value.toObject();
@@ -443,7 +451,15 @@ void RtkNavPanel::update_map_combo(const QString & json)
   if (map_combo_->count() == 0) {
     map_combo_->addItem("no valid map found", QString());
   }
-  select_map_by_file(QString::fromStdString(map_file_));
+  if (map_user_selection_ && !previous.isEmpty()) {
+    // 列表刷新（切图成功会重发）时保留用户当前选择。
+    const int index = map_combo_->findData(previous);
+    if (index >= 0) {
+      map_combo_->setCurrentIndex(index);
+    }
+  } else {
+    select_map_by_file(QString::fromStdString(map_file_));
+  }
   update_controls();
 }
 
@@ -470,6 +486,13 @@ void RtkNavPanel::apply_map()
   std_msgs::msg::String msg;
   msg.data = path.toStdString();
   pub_load_map_->publish(msg);
+  map_user_selection_ = true;
+  // 3 s 后无论成功失败都回到实际地图：成功即选中项，失败则退回旧地图。
+  QTimer::singleShot(3000, this, [this]() {
+    map_user_selection_ = false;
+    select_map_by_file(QString::fromStdString(map_file_));
+    update_controls();
+  });
   // 等状态刷新后再自动 fit，避免仍按旧地图参数恢复视图。
   QTimer::singleShot(1200, this, [this]() { reset_view(); });
 }

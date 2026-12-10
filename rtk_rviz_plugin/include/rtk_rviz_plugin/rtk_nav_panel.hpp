@@ -113,6 +113,7 @@ private:
   std::string gear_{"-"};
   double keyboard_target_speed_{3.0};
   bool keyboard_speed_enabled_{false};
+  bool map_user_selection_{false};
   int op_mode_{0};
   bool recover_pending_{false};
 };

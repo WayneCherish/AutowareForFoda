@@ -80,7 +80,7 @@
 RViz 五步：
 
 1. 运行中点 `Pause`，等到 `paused:true`、`speed 0.00`（已暂停或已到终点可跳过）。
-2. 在 `Map:` 下拉框选择目标地图。列表只显示通过校验的 YAML，鼠标悬停可看名称、waypoint 数和总长。
+2. 在 `Map:` 下拉框选择目标地图。列表只显示通过校验的 YAML，鼠标悬停可看名称、waypoint 数和总长。选中后不会被 1 Hz 状态刷新拉回，可以从容点击 `Apply map`；若 3 秒内未 Apply，会自动退回实际地图。
 3. 点 `Apply map`。
 4. 等 1~2 秒，确认状态框 `map_file` 和 `end` 已变化（调试图 `15873`、完整图 `33705`）。视图会自动 fit；若没有，再点 `Fit route / reset view`。
 5. 点 `Start navigation` 开始新一轮。此时 `started` 从 `false` 变为 `true`，再次启动会请求 AUTONOMOUS。
