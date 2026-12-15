@@ -1,0 +1,178 @@
+// 本地随仓库维护的 Foxglove schema 定义（只保留本项目用到的消息与字段）。
+//
+// 上游来源：github.com/foxglove/schemas/schemas/proto/foxglove/*.proto
+// 字段号与上游保持一致；本文件把多条消息合并到一处，便于用系统 protoc 一次性
+// 生成 FileDescriptorSet 嵌入 MCAP（Foxglove 解码依赖 MCAP 内嵌的描述符）。
+//
+// 重新生成描述符（需要 protoc，宿主 /tmp/pbx 解包版即可）：
+//   LD_LIBRARY_PATH=/tmp/pbx/usr/lib/x86_64-linux-gnu /tmp/pbx/usr/bin/protoc \
+//     -I tools/waymo2mcap/foxproto --include_imports \
+//     --descriptor_set_out=tools/waymo2mcap/foxproto/foxglove.desc \
+//     foxproto/foxglove/schemas.proto
+syntax = "proto3";
+
+package foxglove;
+
+import "google/protobuf/timestamp.proto";
+
+// 点云的单字段描述，用于解释 PointCloud.data 的布局。
+message PackedElementField {
+  enum NumericType {
+    UNKNOWN = 0;
+    UINT8 = 1;
+    INT8 = 2;
+    UINT16 = 3;
+    INT16 = 4;
+    UINT32 = 5;
+    INT32 = 6;
+    FLOAT32 = 7;
+    FLOAT64 = 8;
+  }
+  // 字段名，如 x / y / z / intensity / red。
+  string name = 1;
+  // 该字段相对每个点起始位置的字节偏移。
+  int32 offset = 2;
+  NumericType type = 3;
+}
+
+message Vector3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+message Point3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+message Quaternion {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+  double w = 4;
+}
+
+message Pose {
+  foxglove.Vector3 position = 1;
+  foxglove.Quaternion orientation = 2;
+}
+
+message Color {
+  float r = 1;
+  float g = 2;
+  float b = 3;
+  float a = 4;
+}
+
+message Duration {
+  int32 sec = 1;
+  int32 nsec = 2;
+}
+
+message KeyValuePair {
+  string key = 1;
+  string value = 2;
+}
+
+message PointCloud {
+  google.protobuf.Timestamp timestamp = 1;
+  string frame_id = 2;
+  foxglove.Pose pose = 3;
+  fixed32 point_stride = 4;
+  repeated foxglove.PackedElementField fields = 5;
+  bytes data = 6;
+}
+
+message CompressedImage {
+  google.protobuf.Timestamp timestamp = 1;
+  string frame_id = 2;
+  bytes data = 3;
+  string format = 4;
+}
+
+message FrameTransform {
+  google.protobuf.Timestamp timestamp = 1;
+  string parent_frame_id = 2;
+  string child_frame_id = 3;
+  foxglove.Vector3 translation = 4;
+  foxglove.Quaternion rotation = 5;
+}
+
+message FrameTransforms {
+  repeated foxglove.FrameTransform transforms = 1;
+}
+
+message PoseInFrame {
+  google.protobuf.Timestamp timestamp = 1;
+  string frame_id = 2;
+  foxglove.Pose pose = 3;
+}
+
+message CubePrimitive {
+  foxglove.Pose pose = 1;
+  foxglove.Vector3 size = 2;
+  foxglove.Color color = 3;
+}
+
+message LinePrimitive {
+  enum Type {
+    LINE_STRIP = 0;
+    LINE_LOOP = 1;
+    LINE_LIST = 2;
+  }
+  Type type = 1;
+  foxglove.Pose pose = 2;
+  double thickness = 3;
+  bool scale_invariant = 4;
+  repeated foxglove.Point3 points = 5;
+  foxglove.Color color = 6;
+  repeated foxglove.Color colors = 7;
+  repeated uint32 indices = 8;
+}
+
+message TriangleListPrimitive {
+  foxglove.Pose pose = 1;
+  repeated foxglove.Point3 points = 2;
+  foxglove.Color color = 3;
+  repeated foxglove.Color colors = 4;
+  repeated uint32 indices = 5;
+}
+
+message TextPrimitive {
+  foxglove.Pose pose = 1;
+  bool billboard = 2;
+  double font_size = 3;
+  bool scale_invariant = 4;
+  foxglove.Color color = 5;
+  string text = 6;
+}
+
+message SceneEntity {
+  google.protobuf.Timestamp timestamp = 1;
+  string frame_id = 2;
+  string id = 3;
+  foxglove.Duration lifetime = 4;
+  bool frame_locked = 5;
+  repeated foxglove.KeyValuePair metadata = 6;
+  repeated foxglove.CubePrimitive cubes = 8;
+  repeated foxglove.LinePrimitive lines = 11;
+  repeated foxglove.TriangleListPrimitive triangles = 12;
+  repeated foxglove.TextPrimitive texts = 13;
+}
+
+message SceneEntityDeletion {
+  enum Type {
+    MATCHING_ID = 0;
+    ALL = 1;
+  }
+  google.protobuf.Timestamp timestamp = 1;
+  Type type = 2;
+  string id = 3;
+}
+
+message SceneUpdate {
+  repeated foxglove.SceneEntityDeletion deletions = 1;
+  repeated foxglove.SceneEntity entities = 2;
+}
