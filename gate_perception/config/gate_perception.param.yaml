@@ -1,0 +1,12 @@
+# 闸机感知默认参数（launch 可覆盖）
+gate_detector:
+  ros__parameters:
+    model_path: ""
+    image_topic: /gate/perception/image_in
+    gate_open_topic: /gate/open
+    confirm_frames: 5
+    min_confidence: 0.5
+    publish_debug_image: true
+    # 推荐四类（区分左右闸机，与地图 gate_id 对齐）；
+    # 单闸机场景可只用 [gate_open, gate_closed]（gate_id 退化为 "front"）
+    class_names: [gate_left_open, gate_left_closed, gate_right_open, gate_right_closed]

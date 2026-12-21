@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>gate_perception</name>
+  <version>0.1.0</version>
+  <description>
+    闸机开关状态感知：前视摄像头检测闸机开/关，时序确认后发布 /gate/open 放行。
+    Python 原型（ultralytics/ONNX Runtime）→ ONNX 导出 → C++ TensorRT（Orin 部署）。
+  </description>
+  <maintainer email="liuwei36@outlook.com">wayne</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclpy</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>cv_bridge</depend>
+  <depend>message_filters</depend>
+
+  <exec_depend>python3-opencv</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
