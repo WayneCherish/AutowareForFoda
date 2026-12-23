@@ -9,4 +9,8 @@ spatial_viz_web/public/dataset/
 spatial_viz_web/node_modules/
 spatial_viz_web/dist/
 spatial_viz_web/.vite/
+tools/gps_map_editor/.deps/
+tools/gps_map_editor/build*/
+tools/gps_map_editor/map/basemap/tiles/
 *.log
+*.mcap
