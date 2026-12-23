@@ -15,6 +15,9 @@
   <arg name="launch_rviz" default="true" description="launch rviz"/>
   <arg name="rviz_config" default="$(find-pkg-share rtk_demos)/rviz/rtk_simulation.rviz"/>
   <arg name="diagnostic_graph_aggregator_graph_path" default="$(find-pkg-share rtk_demos)/config/diagnostics/rtk-main.yaml" description="RTK 专用诊断图（不要求上游 planning）"/>
+  <arg name="enable_hil" default="false" description="launch hil_gateway for UDP bridge to Orin"/>
+  <arg name="hil_target_ip" default="172.16.21.112" description="Orin IP for HiL UDP bridge"/>
+  <arg name="hil_target_port" default="5500" description="Orin UDP port for HiL bridge"/>
 
   <include file="$(find-pkg-share rtk_demos)/launch/rtk_simulation.launch.xml">
     <arg name="map_path" value="$(var map_path)"/>
@@ -29,5 +32,12 @@
     <param name="waypoint_interval_m" value="$(var waypoint_interval_m)"/>
     <param name="publish_rate_hz" value="$(var publish_rate_hz)"/>
     <param name="frame_id" value="$(var frame_id)"/>
+  </node>
+
+  <!-- Optional HiL gateway: bridges ROS2 topics to UDP for Orin comparison -->
+  <node if="$(var enable_hil)" pkg="hil_gateway" exec="hil_gateway_node" name="hil_gateway" output="screen">
+    <param name="target_ip" value="$(var hil_target_ip)"/>
+    <param name="target_port" value="$(var hil_target_port)"/>
+    <param name="source_id" value="1"/>
   </node>
 </launch>

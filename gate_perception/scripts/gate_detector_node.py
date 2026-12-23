@@ -103,6 +103,130 @@ class GateState:
         }
 
 
+class _ScalarIndex:
+    """Wrap a scalar to support [0] indexing like ultralytics tensors."""
+    def __init__(self, val): self.val = val
+    def __getitem__(self, idx): return self.val
+    def __int__(self): return int(self.val)
+    def __float__(self): return float(self.val)
+
+class OnnxDetection:
+    """ONNX Runtime YOLO 推理结果，字段命名对齐 ultralytics boxes。"""
+
+    def __init__(self, cls: int, conf: float, xyxy: tuple[int, int, int, int]):
+        self.cls = _ScalarIndex(cls)
+        self.conf = _ScalarIndex(conf)
+        self.xyxy = (xyxy,)
+
+
+class OnnxResults:
+    def __init__(self, detections: list[OnnxDetection], names: dict[int, str]):
+        self.boxes = detections
+        self.names = names
+
+
+class OnnxYolo:
+    """用 onnxruntime 跑 YOLO ONNX，供容器/离线环境替代 ultralytics+torch。"""
+
+    CLASS_NAMES = [
+        "gate_left_open", "gate_left_closed",
+        "gate_right_open", "gate_right_closed",
+    ]
+
+    def __init__(self, model_path: str, imgsz: int = 640):
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise RuntimeError("onnxruntime 未安装，无法加载 ONNX 模型") from exc
+        self.session = ort.InferenceSession(
+            model_path, providers=["CPUExecutionProvider"]
+        )
+        self.input_name = self.session.get_inputs()[0].name
+        self.imgsz = imgsz
+        self.names = {idx: name for idx, name in enumerate(self.CLASS_NAMES)}
+
+    def _letterbox(self, frame):
+        h, w = frame.shape[:2]
+        scale = min(self.imgsz / h, self.imgsz / w)
+        resized_h, resized_w = int(h * scale), int(w * scale)
+        pad_h = (self.imgsz - resized_h) // 2
+        pad_w = (self.imgsz - resized_w) // 2
+        import cv2 as cv
+
+        resized = cv.resize(frame, (resized_w, resized_h), interpolation=cv.INTER_LINEAR)
+        padded = cv.copyMakeBorder(
+            resized,
+            pad_h,
+            self.imgsz - resized_h - pad_h,
+            pad_w,
+            self.imgsz - resized_w - pad_w,
+            cv.BORDER_CONSTANT,
+            value=(114, 114, 114),
+        )
+        rgb = cv.cvtColor(padded, cv.COLOR_BGR2RGB)
+        tensor = rgb.transpose(2, 0, 1).astype("float32") / 255.0
+        return tensor[None, ...], scale, pad_w, pad_h
+
+    @staticmethod
+    def _xywh_to_xyxy(cx, cy, w, h, scale, pad_w, pad_h):
+        cx = (cx - pad_w) / scale
+        cy = (cy - pad_h) / scale
+        w = w / scale
+        h = h / scale
+        x1 = int(cx - w * 0.5)
+        y1 = int(cy - h * 0.5)
+        x2 = int(cx + w * 0.5)
+        y2 = int(cy + h * 0.5)
+        return x1, y1, x2, y2
+
+    def predict(self, source=None, conf: float = 0.5, **kwargs):
+        frame = source if source is not None else kwargs.get("source")
+        import numpy as np
+
+        tensor, scale, pad_w, pad_h = self._letterbox(frame)
+        output = self.session.run(None, {self.input_name: tensor})[0]
+        detections: list[OnnxDetection] = []
+        if output.ndim == 3 and output.shape[1] in (4 + len(self.CLASS_NAMES), len(self.CLASS_NAMES) + 4):
+            # YOLOv8/v11 ONNX 常见输出：[1, 4+nc, num_anchors]
+            if output.shape[1] == 4 + len(self.CLASS_NAMES):
+                boxes = output[0, :4, :]
+                scores = output[0, 4:, :]
+            else:
+                boxes = output[0, 4:, :]
+                scores = output[0, :4, :]
+            num_anchors = min(boxes.shape[1], scores.shape[1])
+            for idx in range(num_anchors):
+                class_scores = scores[:, idx]
+                cls_id = int(np.argmax(class_scores))
+                score = float(class_scores[cls_id])
+                if score < conf:
+                    continue
+                cx, cy, w, h = [float(v) for v in boxes[:, idx]]
+                detections.append(
+                    OnnxDetection(cls_id, score, self._xywh_to_xyxy(cx, cy, w, h, scale, pad_w, pad_h))
+                )
+        elif output.ndim == 3 and output.shape[2] in (4 + len(self.CLASS_NAMES), len(self.CLASS_NAMES) + 4):
+            # 兼容部分导出器：[1, num_anchors, 4+nc]
+            if output.shape[2] == 4 + len(self.CLASS_NAMES):
+                boxes = output[0, :, :4]
+                scores = output[0, :, 4:]
+            else:
+                boxes = output[0, :, 4:]
+                scores = output[0, :, :4]
+            for idx in range(boxes.shape[0]):
+                class_scores = scores[idx]
+                cls_id = int(np.argmax(class_scores))
+                score = float(class_scores[cls_id])
+                if score < conf:
+                    continue
+                cx, cy, w, h = [float(v) for v in boxes[idx]]
+                detections.append(
+                    OnnxDetection(cls_id, score, self._xywh_to_xyxy(cx, cy, w, h, scale, pad_w, pad_h))
+                )
+        return [OnnxResults(detections, self.names)]
+
+
+
 class GateDetectorNode(Node):
     def __init__(self):
         super().__init__("gate_detector")
@@ -127,11 +251,24 @@ class GateDetectorNode(Node):
         if not model_path:
             self.get_logger().fatal("model_path 未配置：指向训练产出的 .pt/.onnx 模型")
             raise SystemExit(2)
-        if YOLO is None:
-            self.get_logger().fatal("ultralytics 未安装：pip install ultralytics（见 docs）")
+
+        if YOLO is not None:
+            self.model = YOLO(model_path)
+        elif model_path.lower().endswith(".onnx"):
+            try:
+                self.model = OnnxYolo(model_path)
+                self.get_logger().warn(
+                    "ultralytics/torch 不可用，已切换到 onnxruntime ONNX 推理路径"
+                )
+            except Exception as exc:
+                self.get_logger().fatal(f"ONNX 模型加载失败: {exc}")
+                raise SystemExit(3)
+        else:
+            self.get_logger().fatal(
+                "ultralytics/torch 不可用，且当前模型不是 .onnx；请改用 ONNX 模型或安装完整训练栈"
+            )
             raise SystemExit(3)
 
-        self.model = YOLO(model_path)
         self.get_logger().info(
             f"模型加载完成: {model_path}, classes={self.model.names}"
         )

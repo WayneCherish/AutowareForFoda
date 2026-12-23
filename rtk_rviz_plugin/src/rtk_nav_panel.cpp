@@ -85,7 +85,6 @@ RtkNavPanel::RtkNavPanel(QWidget * parent) : rviz_common::Panel(parent)
   speed_up_button_->setFixedWidth(32);
   speed_layout->addWidget(speed_up_button_);
   speed_auto_button_ = new QPushButton("Auto");
-  speed_auto_button_->setEnabled(false);
   speed_layout->addWidget(speed_auto_button_);
   layout->addWidget(speed_row);
   connect(speed_down_button_, &QPushButton::clicked, this, [this]() { adjust_speed(-0.5); });
@@ -235,8 +234,9 @@ void RtkNavPanel::onInitialize()
           paused_ = status.value("paused").toBool(false);
           goal_reached_ = status.value("goal_reached").toBool(false);
           const auto gates = status.value("gates").toObject();
-          left_gate_state_ = gates.value("left").toString("idle").toStdString();
-          right_gate_state_ = gates.value("right").toString("idle").toStdString();
+          // follower 用 POI 的 gate_id 作为 key；同时兼容旧的 left/right 别名。
+          left_gate_state_ = resolve_gate_state(gates, "left", left_gate_state_);
+          right_gate_state_ = resolve_gate_state(gates, "right", right_gate_state_);
           const QString map_file = status.value("map_file").toString();
           if (!map_file.isEmpty()) {
             map_file_ = map_file.toStdString();
@@ -317,7 +317,11 @@ void RtkNavPanel::update_controls()
 
 void RtkNavPanel::update_gate_button(QPushButton * button, const std::string & state)
 {
-  if (state == "waiting") {
+  if (state == "confirming") {
+    button->setEnabled(false);
+    button->setStyleSheet(
+      "background-color: #f57c00; color: white; font-weight: bold;");
+  } else if (state == "waiting") {
     button->setEnabled(true);
     button->setStyleSheet(
       "background-color: #d32f2f; color: white; font-weight: bold;");
@@ -329,6 +333,26 @@ void RtkNavPanel::update_gate_button(QPushButton * button, const std::string & s
     button->setEnabled(false);
     button->setStyleSheet("");
   }
+}
+
+// follower 以 POI 的 gate_id 为 key 发布状态；按钮 id 是 left/right。
+// 优先用按钮 id 查询，找不到时回退到保留的上一个非 idle 状态，避免闪回 idle。
+std::string RtkNavPanel::resolve_gate_state(
+  const QJsonObject & gates, const char * gate_id, const std::string & previous)
+{
+  const QString state = gates.value(QString::fromLatin1(gate_id)).toString();
+  if (!state.isEmpty()) {
+    return state.toStdString();
+  }
+  // follower 可能用 POI id（如 gate_left_in）做 key；遍历 gates 找包含按钮 id 的项。
+  for (auto it = gates.begin(); it != gates.end(); ++it) {
+    const QString key = it.key();
+    if (key.contains(QString::fromLatin1(gate_id))) {
+      return it.value().toString().toStdString();
+    }
+  }
+  // 都没找到：如果上一个状态不是 idle，保留它（避免状态刷新间隙闪回）。
+  return previous == "idle" ? "idle" : previous;
 }
 
 void RtkNavPanel::toggle_pause()
@@ -440,12 +464,18 @@ void RtkNavPanel::update_map_combo(const QString & json)
       map_combo_->count() - 1,
       QString("%1\n%2 waypoints, %3 m").arg(name).arg(waypoints).arg(length, 0, 'f', 2),
       Qt::ToolTipRole);
+    const auto start = entry.value("start_point").toArray();
     if (bounds.size() == 4) {
       QVariantList box;
       for (const auto & value : bounds) {
         box << value.toDouble();
       }
       map_combo_->setItemData(map_combo_->count() - 1, box, Qt::UserRole + 1);
+    }
+    if (start.size() == 2) {
+      QVariantList point;
+      point << start.at(0).toDouble() << start.at(1).toDouble();
+      map_combo_->setItemData(map_combo_->count() - 1, point, Qt::UserRole + 2);
     }
   }
   if (map_combo_->count() == 0) {
@@ -504,12 +534,21 @@ void RtkNavPanel::reset_view()
   if (!view) {
     return;
   }
-  const bool debug_map = map_file_.find("debug") != std::string::npos;
-  float scale = debug_map ? 0.8F : 0.22F;
-  float center_x = debug_map ? 4199.0F : 3368.0F;
-  float center_y = 73755.0F;
+  float scale = 0.22F;
+  float center_x = 0.0F;
+  float center_y = 0.0F;
+  const QVariantList current_data = map_combo_->itemData(map_combo_->currentIndex()).toList();
+  const QVariantList start_point =
+    map_combo_->itemData(map_combo_->currentIndex(), Qt::UserRole + 2).toList();
+  if (start_point.size() == 2) {
+    center_x = static_cast<float>(start_point.at(0).toDouble());
+    center_y = static_cast<float>(start_point.at(1).toDouble());
+  } else if (!current_data.isEmpty()) {
+    center_x = static_cast<float>(current_data.at(0).toDouble());
+    center_y = static_cast<float>(current_data.at(1).toDouble());
+  }
 
-  // 优先按当前选中地图的包围盒计算，任意新增地图也能一屏显示。
+  // 中心使用轨迹起点，缩放仍按当前地图包围盒计算，保证任意新增地图都能一屏显示。
   const QVariantList box = map_combo_->itemData(map_combo_->currentIndex(), Qt::UserRole + 1).toList();
   if (box.size() == 4) {
     const double min_x = box.at(0).toDouble();
@@ -520,8 +559,6 @@ void RtkNavPanel::reset_view()
     if (span > 1.0) {
       // 以实测地图标定：调试图跨度约 668 m 时 Scale 0.8，对应约 530 px。
       scale = static_cast<float>(std::clamp(534.0 / span, 0.05, 2.0));
-      center_x = static_cast<float>((min_x + max_x) * 0.5);
-      center_y = static_cast<float>((min_y + max_y) * 0.5);
     }
   }
 
@@ -659,6 +696,14 @@ void RtkNavPanel::open_gate(const std::string & gate_id)
   std_msgs::msg::String msg;
   msg.data = gate_id;
   pub_gate_->publish(msg);
+  // 立即标记为 confirming，避免用户以为没点到；follower 回 open 后自动变绿。
+  if (gate_id == "left") {
+    left_gate_state_ = "confirming";
+    update_gate_button(gate_left_button_, left_gate_state_);
+  } else if (gate_id == "right") {
+    right_gate_state_ = "confirming";
+    update_gate_button(gate_right_button_, right_gate_state_);
+  }
 }
 
 }  // namespace rtk_rviz_plugin

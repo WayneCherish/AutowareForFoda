@@ -151,7 +151,9 @@ public:
     declare_parameter<int>("confirm_frames", 5);
     declare_parameter<double>("min_confidence", 0.5);
     declare_parameter<std::vector<std::string>>(
-      "class_names", std::vector<std::string>{"gate_open", "gate_closed"});
+      "class_names", std::vector<std::string>{
+        "gate_left_open", "gate_left_closed",
+        "gate_right_open", "gate_right_closed"});
 
     const std::string engine_path = get_parameter("engine_path").as_string();
     if (engine_path.empty()) {

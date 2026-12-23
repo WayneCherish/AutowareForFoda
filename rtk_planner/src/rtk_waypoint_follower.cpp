@@ -64,6 +64,7 @@ constexpr double kReverseSpeedScale = 1.0;   // 倒车速度缩放（负值表�
 constexpr size_t kProgressSearchForward = 20; // 前向搜索 4 m，避免近邻路段跳进度
 constexpr double kNoExternalLimit = 1.0e9;    // 未收到外部限速时的哨兵值
 constexpr size_t kGateHoldWindow = 20;        // 越过闸机零点后仍保持停车
+constexpr double kMaxGateSnapDistanceM = 15.0; // POI 与轨迹点的最大允许偏差
 
 struct GateWaypoint
 {
@@ -179,6 +180,8 @@ public:
           return;
         }
         reset_navigation_state(false);
+        publish_start_pose();
+        publish_status();
         res->success = true;
         res->message = "已重置";
         RCLCPP_INFO(get_logger(), "reset");
@@ -301,6 +304,14 @@ public:
 
     // 全路线只发布一次，由瞬态本地 QoS 缓存给后启动的 RViz
     publish_full_route();
+
+    // 延迟 1.5 s 发布初始位姿，等 DDS 发现完成后再将仿真车辆放到轨迹起点
+    timer_init_pose_ = create_wall_timer(
+      std::chrono::milliseconds(5000),
+      [this]() {
+        publish_start_pose();
+        timer_init_pose_->cancel();
+      });
     publish_key_points();
     publish_map_list();
 
@@ -431,14 +442,15 @@ private:
       size_t waypoint_count = 0;
       double length = 0.0;
       double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
+      double start_x = 0.0, start_y = 0.0;
       try {
         const auto candidate = rtk_map::load_map(file, waypoint_interval_m_);
         name = candidate.name;
         waypoint_count = candidate.waypoints.size();
         length = candidate.total_length;
         if (!candidate.waypoints.empty()) {
-          min_x = max_x = candidate.waypoints.front().x;
-          min_y = max_y = candidate.waypoints.front().y;
+          start_x = min_x = max_x = candidate.waypoints.front().x;
+          start_y = min_y = max_y = candidate.waypoints.front().y;
           for (const auto & wp : candidate.waypoints) {
             min_x = std::min(min_x, wp.x);
             max_x = std::max(max_x, wp.x);
@@ -463,7 +475,8 @@ private:
              << ",\"waypoints\":" << waypoint_count
              << ",\"length\":" << length
              << ",\"bounds\":[" << min_x << "," << min_y << ","
-             << max_x << "," << max_y << "]";
+             << max_x << "," << max_y << "]"
+             << ",\"start_point\":[" << start_x << "," << start_y << "]";
       } else {
         json << ",\"error\":\"" << json_escape(error) << "\"";
       }
@@ -533,14 +546,37 @@ private:
         continue;
       }
       const std::string gate_id = poi.gate_id.empty() ? poi.id : poi.gate_id;
+      bool found = false;
       for (size_t i = 0; i < map_.waypoints.size(); ++i) {
-        if (contains_poi(map_.waypoints[i].poi_ref, poi.id)) {
-          gate_waypoints_.push_back(GateWaypoint{i, gate_id});
-          gate_index_speed_[i] = segment_speed.count(map_.waypoints[i].segment_id)
-                                   ? segment_speed[map_.waypoints[i].segment_id]
-                                   : 1.0;
+        if (!contains_poi(map_.waypoints[i].poi_ref, poi.id)) {
+          continue;
+        }
+
+        const double dx = map_.waypoints[i].x - poi.xy.x;
+        const double dy = map_.waypoints[i].y - poi.xy.y;
+        const double snap_distance = std::hypot(dx, dy);
+        if (snap_distance > kMaxGateSnapDistanceM) {
+          RCLCPP_WARN(
+            get_logger(),
+            "忽略无法可靠吸附的闸机 POI '%s' (id=%s): POI=(%.3f, %.3f), "
+            "nearest_waypoint=%zu, waypoint=(%.3f, %.3f), distance=%.3f m",
+            poi.id.c_str(), gate_id.c_str(), poi.xy.x, poi.xy.y, i,
+            map_.waypoints[i].x, map_.waypoints[i].y, snap_distance);
+          found = true;
           break;
         }
+
+        gate_waypoints_.push_back(GateWaypoint{i, gate_id});
+        gate_index_speed_[i] = segment_speed.count(map_.waypoints[i].segment_id)
+                                 ? segment_speed[map_.waypoints[i].segment_id]
+                                 : 1.0;
+        found = true;
+        break;
+      }
+      if (!found) {
+        RCLCPP_WARN(
+          get_logger(), "闸机 POI '%s' (id=%s) 未关联到任何 waypoint，已忽略",
+          poi.id.c_str(), gate_id.c_str());
       }
     }
   }
@@ -871,6 +907,7 @@ private:
   double external_speed_limit_{kNoExternalLimit};
   rclcpp::TimerBase::SharedPtr timer_traj_;
   rclcpp::TimerBase::SharedPtr timer_status_;
+  rclcpp::TimerBase::SharedPtr timer_init_pose_;
 };
 
 int main(int argc, char ** argv)

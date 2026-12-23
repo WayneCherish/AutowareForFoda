@@ -34,7 +34,7 @@ struct Segment
 {
   std::string id;
   std::string direction{"forward"};  // forward | reverse
-  double speed_limit_mps{1.0};
+  double speed_limit_mps{6.0};
   std::string frame{"local"};        // geo | local
   std::vector<Point2> points;        // 已统一投影到局部 map 坐标
 };

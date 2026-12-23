@@ -9,6 +9,7 @@
 #include <autoware_vehicle_msgs/msg/gear_report.hpp>
 #include <autoware_vehicle_msgs/msg/steering_report.hpp>
 #include <autoware_vehicle_msgs/msg/velocity_report.hpp>
+#include <QJsonObject>
 #include <rclcpp/rclcpp.hpp>
 #include <rviz_common/panel.hpp>
 #include <std_msgs/msg/bool.hpp>
@@ -60,6 +61,8 @@ private:
   void update_vehicle_label();
   void update_controls();
   void update_gate_button(QPushButton * button, const std::string & state);
+  static std::string resolve_gate_state(
+    const QJsonObject & gates, const char * gate_id, const std::string & previous);
 
   QPlainTextEdit * status_view_{nullptr};
   QLabel * vehicle_label_{nullptr};

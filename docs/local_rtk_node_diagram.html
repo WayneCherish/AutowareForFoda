@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/local-rtk 定制替换栈 · 节点图</title>
+<style>
+  :root{
+    --bg:#0f1419; --panel:#161c24; --panel2:#1b222c; --line:#2b3542;
+    --txt:#e6edf3; --dim:#9fb0c0; --faint:#6b7c8d;
+    --custom:#2ea043; --custombg:#132a17;
+    --std:#3b82f6; --stdbg:#12233f;
+    --sim:#f0883e; --simbg:#2e1d10;
+    --warn:#f85149; --warnbg:#2d1416;
+    --edge:#4a5a6b; --edgeactive:#7d8da0;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.55;font-size:15px}
+  header{padding:22px 28px 10px;border-bottom:1px solid var(--line)}
+  header h1{margin:0 0 4px;font-size:21px;letter-spacing:0}
+  header .sub{color:var(--dim);font-size:13.5px}
+  header code{color:#a5d6ff;background:#0d1117;padding:1px 5px;border-radius:4px;font-size:12.5px}
+  main{padding:18px 28px 60px;max-width:1320px;margin:0 auto}
+  section{margin:26px 0}
+  h2{font-size:17px;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  h3{font-size:14.5px;margin:16px 0 8px;color:#cdd9e5}
+  p{margin:8px 0}
+  .note{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--dim);
+    padding:10px 14px;border-radius:6px;color:var(--dim);font-size:13.5px}
+  .callout{border-left:3px solid var(--warn);background:var(--warnbg)}
+  .callout.warn b{color:#ffb3ad}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0 4px;font-size:12.5px;color:var(--dim)}
+  .legend .item{display:flex;align-items:center;gap:6px}
+  .sw{width:16px;height:12px;border-radius:3px;display:inline-block;border:1px solid}
+  .sw.c{background:var(--custombg);border-color:var(--custom)}
+  .sw.s{background:var(--stdbg);border-color:var(--std)}
+  .sw.m{background:var(--simbg);border-color:var(--sim)}
+  .sw.w{background:var(--warnbg);border-color:var(--warn)}
+  .sw.d{background:transparent;border:1px dashed var(--faint)}
+  .diagram-wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px}
+  svg{display:block;min-width:1040px}
+  table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
+  th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:#cdd9e5;font-weight:600}
+  td code,.mono{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:12px;color:#a5d6ff}
+  tr td:first-child{white-space:nowrap}
+  .tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:10px;border:1px solid;line-height:1.5}
+  .tag.ok{color:#7ee2a1;border-color:var(--custom);background:var(--custombg)}
+  .tag.sim{color:#ffc99e;border-color:var(--sim);background:var(--simbg)}
+  .tag.gap{color:#ffb3ad;border-color:var(--warn);background:var(--warnbg)}
+  .tag.std{color:#93c5fd;border-color:var(--std);background:var(--stdbg)}
+  pre{background:#0d1117;border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;
+    font-family:"SFMono-Regular",Consolas,monospace;font-size:12.5px;color:#c9d1d9;line-height:1.5}
+  pre .cmt{color:var(--faint)}
+  footer{color:var(--faint);font-size:12px;padding:16px 28px 40px;max-width:1320px;margin:0 auto}
+  a{color:#58a6ff}
+  .kv{color:var(--dim)}
+  ul{margin:8px 0;padding-left:22px}
+  li{margin:4px 0}
+  /* svg text classes */
+  .n-title{fill:#fff;font-size:12.5px;font-weight:600}
+  .n-sub{fill:#c7d2dd;font-size:10.5px}
+  .band-lbl{fill:var(--dim);font-size:12px;font-weight:600;letter-spacing:.5px}
+  .e-lbl{fill:#8b9bab;font-size:10px;font-family:"SFMono-Regular",Consolas,monospace}
+  .e-lbl.warn{fill:#e6938c}
+  .e-lbl.sim{fill:#e0a878}
+</style>
+</head>
+<body>
+<header>
+  <h1>src/local-rtk 定制替换栈 · 节点图</h1>
+  <div class="sub">
+    独立于静态基线 <code>install/systems.html</code>（AutowareSample，1 系统 / 38 模块 / 158 节点 / ~1153 连接 / 280 话题）。
+    本页只画 <code>rtk_nav.launch.xml</code> 实际拉起的定制栈，标出「替换 / 旁路 / 保留」和真实数据流，并显式区分「当前仿真闭环」与「目标实车替换」。
+  </div>
+</header>
+
+<main>
+
+<section>
+  <h2>0. 与静态基线的关系</h2>
+  <p>
+    静态 Node diagram 是「目标架构基线」：它描述标准 Autoware 的完整节点与连接。本定制栈<strong>没有改动那张图</strong>，
+    而是在其上做了三类裁剪与替换：<span class="tag ok">替换</span> 用自定义节点顶替标准节点、
+    <span class="tag gap">旁路</span> 通过 <code>launch_*:=false</code> 关闭整段上游、
+    <span class="tag std">保留</span> 原样复用标准控制/车辆状态链。下图只保留与 <code>local-rtk</code> 相关的部分。
+  </p>
+  <div class="note">
+    入口链：<code>rtk_nav.launch.xml</code> → include <code>rtk_simulation.launch.xml</code>（设 <code>launch_planning:=false</code>）
+    → include 标准 <code>autoware.launch.xml</code>（关 map/sensing/localization/perception/API/control）→ 另行拉起 control 链、lanelet-only map、
+    ADAPI/RViz 适配、simple_planning_simulator、dummy 感知、<code>rtk_sim_pose</code>、RViz。
+    <code>rtk_nav</code> 再叠加 <code>rtk_waypoint_follower</code>。
+  </div>
+</section>
+
+<section>
+  <h2>1. 定制替换栈节点图</h2>
+  <div class="legend">
+    <span class="item"><span class="sw c"></span> 定制/替换节点（src/local-rtk）</span>
+    <span class="item"><span class="sw s"></span> 保留的标准 Autoware 节点</span>
+    <span class="item"><span class="sw m"></span> 仿真 / ground-truth / 调试源</span>
+    <span class="item"><span class="sw w"></span> 集成缺口 / 安全告警</span>
+    <span class="item"><span class="sw d"></span> 被旁路的标准模块（虚线，未拉起）</span>
+  </div>
+
+  <div class="diagram-wrap">
+  <svg viewBox="0 0 1180 1180" role="img" aria-label="local-rtk 定制替换栈节点图">
+    <defs>
+      <marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L7,3 L0,6 z" fill="#7d8da0"/>
+      </marker>
+      <marker id="arrSim" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L7,3 L0,6 z" fill="#f0883e"/>
+      </marker>
+      <marker id="arrWarn" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L7,3 L0,6 z" fill="#f85149"/>
+      </marker>
+      <marker id="arrDash" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L7,3 L0,6 z" fill="#6b7c8d"/>
+      </marker>
+    </defs>
+
+    <!-- lane bands -->
+    <rect x="12" y="42" width="1156" height="150" rx="8" fill="#11161d" stroke="#232c37"/>
+    <text class="band-lbl" x="26" y="64">A · 地图与操作（离线工具 + RViz 面板）</text>
+
+    <rect x="12" y="206" width="1156" height="150" rx="8" fill="#11161d" stroke="#232c37"/>
+    <text class="band-lbl" x="26" y="228">B · 定位源（RTK 替换 NDT / LiDAR-map）</text>
+
+    <rect x="12" y="370" width="1156" height="150" rx="8" fill="#11161d" stroke="#232c37"/>
+    <text class="band-lbl" x="26" y="392">C · 规划（waypoint follower 顶替上游 planning）</text>
+
+    <rect x="12" y="534" width="1156" height="170" rx="8" fill="#11161d" stroke="#232c37"/>
+    <text class="band-lbl" x="26" y="556">D · 控制链（保留标准 control）</text>
+
+    <rect x="12" y="718" width="1156" height="150" rx="8" fill="#11161d" stroke="#232c37"/>
+    <text class="band-lbl" x="26" y="740">E · 车辆执行 / 反馈（仿真或实车 CAN）</text>
+
+    <rect x="12" y="882" width="1156" height="120" rx="8" fill="#11161d" stroke="#232c37"/>
+    <text class="band-lbl" x="26" y="904">F · 键盘控速（两种实现，接口不同）</text>
+
+    <rect x="12" y="1016" width="1156" height="150" rx="8" fill="#161016" stroke="#3a2226"/>
+    <text class="band-lbl" x="26" y="1038" fill="#e6938c">G · 被旁路的标准模块（未拉起，仅供对照基线）</text>
+
+    <!-- ===== A: map + rviz ===== -->
+    <!-- gps_map_editor (offline) -->
+    <g>
+      <rect x="34" y="80" width="250" height="86" rx="7" fill="var(--custombg)" stroke="var(--custom)"/>
+      <text class="n-title" x="48" y="102">gps_map_editor</text>
+      <text class="n-sub" x="48" y="120">src/local/tools · C++17/OpenGL</text>
+      <text class="n-sub" x="48" y="136">快捷键 + 命令行，无 Qt</text>
+      <text class="n-sub" x="48" y="152">产出 rtk_demos waypoint YAML</text>
+    </g>
+    <path d="M284,123 H360 V123" fill="none" stroke="var(--faint)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrDash)"/>
+    <text class="e-lbl" x="292" y="115">map.yaml（离线文件，不经 ROS）</text>
+
+    <!-- waypoint map file -->
+    <g>
+      <rect x="362" y="86" width="180" height="74" rx="7" fill="#0d1117" stroke="var(--faint)" stroke-dasharray="4 3"/>
+      <text class="n-title" x="376" y="108">waypoint 地图 YAML</text>
+      <text class="n-sub" x="376" y="126">rtk_demos/maps/*.yaml</text>
+      <text class="n-sub" x="376" y="142">project + tracks + POI</text>
+    </g>
+
+    <!-- rtk_rviz_plugin panel -->
+    <g>
+      <rect x="628" y="76" width="300" height="98" rx="7" fill="var(--custombg)" stroke="var(--custom)"/>
+      <text class="n-title" x="642" y="98">rtk_rviz_plugin（RtkNavPanel）</text>
+      <text class="n-sub" x="642" y="116">起终点 / 启停 / 换图 / 闸机 / 控速面板</text>
+      <text class="n-sub" x="642" y="132">Pub: set_start,set_end,load_map,</text>
+      <text class="n-sub" x="642" y="147">keyboard_speed/{target_speed,enable},gate/open</text>
+      <text class="n-sub" x="642" y="163">Svc: start,reset,set_pause,next_round</text>
+    </g>
+    <!-- rviz spawns keyboard node -->
+    <path d="M778,174 V210 H1000 V300 " fill="none" stroke="var(--sim)" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#arrSim)"/>
+    <text class="e-lbl sim" x="812" y="200">QProcess 拉起 keyboard_speed_node</text>
+
+    <!-- ===== B: localization ===== -->
+    <!-- simulator ground truth (pose_only remap) -->
+    <g>
+      <rect x="34" y="244" width="250" height="90" rx="7" fill="var(--simbg)" stroke="var(--sim)"/>
+      <text class="n-title" x="48" y="266">simple_planning_simulator</text>
+      <text class="n-sub" x="48" y="284">motion_publish_mode=full_motion</text>
+      <text class="n-sub" x="48" y="300">ground truth 双路输出：</text>
+      <text class="n-sub" x="48" y="316">/localization/* + /simulation/debug/*</text>
+    </g>
+    <!-- rtk_sim_pose -->
+    <g>
+      <rect x="360" y="248" width="270" height="86" rx="7" fill="var(--custombg)" stroke="var(--custom)"/>
+      <text class="n-title" x="374" y="270">rtk_sim_pose</text>
+      <text class="n-sub" x="374" y="288">rtk_localization · 替换 NDT 定位源</text>
+      <text class="n-sub" x="374" y="304">叠加高斯水平噪声 σ≈0.015 m</text>
+      <text class="n-sub" x="374" y="320">发 map 帧 pose_with_covariance</text>
+    </g>
+    <path d="M284,285 H358" fill="none" stroke="var(--sim)" stroke-width="1.6" marker-end="url(#arrSim)"/>
+    <text class="e-lbl sim" x="286" y="240">/simulation/debug/localization/</text>
+    <text class="e-lbl sim" x="286" y="253">pose_estimator/pose_with_covariance</text>
+
+    <!-- rtk_sim_pose output -> dead-ends (debug only) -->
+    <g>
+      <rect x="700" y="250" width="250" height="82" rx="7" fill="var(--warnbg)" stroke="var(--warn)"/>
+      <text class="n-title" x="714" y="272" fill="#ffb3ad">/localization/pose_estimator/…</text>
+      <text class="n-sub" x="714" y="290">rtk_sim_pose 的输出（RTK 量级）</text>
+      <text class="n-sub" x="714" y="306">当前仅仿真/调试观测，</text>
+      <text class="n-sub" x="714" y="322">未回流成控制用 odom（见 G 缺口）</text>
+    </g>
+    <path d="M630,291 H698" fill="none" stroke="var(--warn)" stroke-width="1.5" marker-end="url(#arrWarn)"/>
+    <text class="e-lbl warn" x="636" y="284">pose_with_covariance</text>
+
+    <!-- simulator direct odom -> C -->
+    <g>
+      <rect x="990" y="250" width="170" height="82" rx="7" fill="var(--stdbg)" stroke="var(--std)"/>
+      <text class="n-title" x="1004" y="272">/localization/</text>
+      <text class="n-title" x="1004" y="288">kinematic_state</text>
+      <text class="n-sub" x="1004" y="306">仿真器直发 odom</text>
+      <text class="n-sub" x="1004" y="320">= 控制实际用量</text>
+    </g>
+    <path d="M284,305 C700,360 820,320 988,300" fill="none" stroke="var(--std)" stroke-width="1.6" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="700" y="352">full_motion 直发 /localization/kinematic_state + acceleration（不经 rtk_sim_pose）</text>
+
+    <!-- ===== C: rtk_waypoint_follower ===== -->
+    <g>
+      <rect x="300" y="404" width="360" height="104" rx="7" fill="var(--custombg)" stroke="var(--custom)"/>
+      <text class="n-title" x="314" y="426">rtk_waypoint_follower</text>
+      <text class="n-sub" x="314" y="444">rtk_planner · 顶替整段上游 planning</text>
+      <text class="n-sub" x="314" y="460">加载 waypoint YAML → 20cm 插值 → 前视轨迹</text>
+      <text class="n-sub" x="314" y="476">速度剖面夹紧 / 闸机停 / 倒车段 / 终点减速</text>
+      <text class="n-sub" x="314" y="492">Pub: /planning/trajectory, /control/command/gear_cmd, /rtk_nav/*</text>
+    </g>
+    <!-- map yaml -> follower -->
+    <path d="M452,160 V404" fill="none" stroke="var(--faint)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrDash)"/>
+    <text class="e-lbl" x="460" y="360">map_path（rtk_map::load_map）</text>
+    <!-- rviz controls -> follower (right gutter, avoids red box) -->
+    <path d="M628,160 C600,190 585,210 585,235 C585,300 640,340 500,404" fill="none" stroke="var(--custom)" stroke-width="1.5" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="592" y="360">/rtk_nav/{set_start,set_end,load_map} + Svc</text>
+    <!-- odom -> follower (right gutter) -->
+    <path d="M1075,332 C1075,380 1000,400 900,420 C820,436 720,448 662,456" fill="none" stroke="var(--std)" stroke-width="1.6" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="820" y="430">/localization/kinematic_state</text>
+
+    <!-- ===== D: control chain ===== -->
+    <g>
+      <rect x="60" y="572" width="240" height="92" rx="7" fill="var(--stdbg)" stroke="var(--std)"/>
+      <text class="n-title" x="74" y="594">trajectory_follower</text>
+      <text class="n-sub" x="74" y="612">In: /planning/trajectory,</text>
+      <text class="n-sub" x="74" y="628">/localization/{kinematic_state,acceleration},</text>
+      <text class="n-sub" x="74" y="644">/vehicle/status/steering_status,</text>
+      <text class="n-sub" x="74" y="660">/system/operation_mode/state</text>
+    </g>
+    <path d="M480,508 C360,540 260,548 200,572" fill="none" stroke="var(--custom)" stroke-width="1.8" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="250" y="536">/planning/trajectory</text>
+
+    <g>
+      <rect x="360" y="586" width="250" height="80" rx="7" fill="var(--stdbg)" stroke="var(--std)"/>
+      <text class="n-title" x="374" y="608">vehicle_cmd_gate</text>
+      <text class="n-sub" x="374" y="626">In: /control/trajectory_follower/control_cmd</text>
+      <text class="n-sub" x="374" y="642">+ auto/external/emergency 多路</text>
+      <text class="n-sub" x="374" y="658">Out: /control/command/control_cmd</text>
+    </g>
+    <path d="M300,620 H358" fill="none" stroke="var(--std)" stroke-width="1.7" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="300" y="612">/control/trajectory_follower/control_cmd</text>
+
+    <!-- gear bypass note -->
+    <g>
+      <rect x="672" y="580" width="270" height="92" rx="7" fill="var(--warnbg)" stroke="var(--warn)"/>
+      <text class="n-title" x="686" y="602" fill="#ffb3ad">档位输出重映射（关键）</text>
+      <text class="n-sub" x="686" y="620">cmd_gate 的 output_gear_cmd 改为</text>
+      <text class="n-sub" x="686" y="636">/control/vehicle_cmd_gate/gear_cmd（隔离）</text>
+      <text class="n-sub" x="686" y="652">档位实际由 rtk_waypoint_follower 直发</text>
+      <text class="n-sub" x="686" y="668">/control/command/gear_cmd（单一发布者）</text>
+    </g>
+    <path d="M610,626 H670" fill="none" stroke="var(--warn)" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arrWarn)"/>
+    <!-- follower gear -> sim gear -->
+    <path d="M660,508 C820,540 900,600 980,760 " fill="none" stroke="var(--custom)" stroke-width="1.8" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="846" y="560">/control/command/gear_cmd</text>
+    <!-- control cmd -> sim -->
+    <path d="M470,666 C560,720 760,740 980,772" fill="none" stroke="var(--std)" stroke-width="1.8" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="560" y="726">/control/command/control_cmd</text>
+
+    <!-- ===== E: vehicle / actuation ===== -->
+    <g>
+      <rect x="820" y="752" width="300" height="98" rx="7" fill="var(--simbg)" stroke="var(--sim)"/>
+      <text class="n-title" x="834" y="774">车辆执行 / 反馈</text>
+      <text class="n-sub" x="834" y="792">仿真：simple_planning_simulator 消费</text>
+      <text class="n-sub" x="834" y="808">control_cmd + gear_cmd + trajectory</text>
+      <text class="n-sub" x="834" y="824">实车：替换为 raw_vehicle_cmd_converter</text>
+      <text class="n-sub" x="834" y="840">+ CAN 收发（接口话题保持一致）</text>
+    </g>
+
+    <!-- ===== F: keyboard ===== -->
+    <g>
+      <rect x="60" y="918" width="320" height="98" rx="7" fill="var(--custombg)" stroke="var(--custom)"/>
+      <text class="n-title" x="74" y="940">keyboard_speed_control（Python）</text>
+      <text class="n-sub" x="74" y="958">当前 rtk_nav/RViz 面板实际使用的实现</text>
+      <text class="n-sub" x="74" y="974">limit：直发 /planning/scenario_planning/max_velocity</text>
+      <text class="n-sub" x="74" y="990">（QoS depth=1），follower 直接夹紧轨迹速度</text>
+      <text class="n-sub" x="74" y="1006">override：改纵向 → /keyboard/merged_control_cmd</text>
+    </g>
+    <path d="M220,918 C120,820 120,640 320,508" fill="none" stroke="var(--custom)" stroke-width="1.6" marker-end="url(#arr)"/>
+    <text class="e-lbl" x="96" y="740">/planning/scenario_planning/max_velocity</text>
+
+    <g>
+      <rect x="470" y="918" width="330" height="98" rx="7" fill="var(--custombg)" stroke="var(--custom)"/>
+      <text class="n-title" x="484" y="940">keyboard_speed_controller（C++）</text>
+      <text class="n-sub" x="484" y="958">生产建议接口（零侵入）；rtk_nav 当前未连</text>
+      <text class="n-sub" x="484" y="974">limit：/…max_velocity_candidates（QoS{10}.transient_local）</text>
+      <text class="n-sub" x="484" y="990">交给标准 external_velocity_limit_selector 聚合</text>
+      <text class="n-sub" x="484" y="1006">override：/keyboard/merged_control_cmd（需重映射 cmd_gate 输入）</text>
+    </g>
+    <!-- candidate -> selector (dashed, not present) -->
+    <path d="M800,952 C900,940 960,900 1000,1060" fill="none" stroke="var(--faint)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrDash)"/>
+    <text class="e-lbl" x="812" y="936">candidates（当前 rtk_nav 无 selector 消费）</text>
+
+    <!-- ===== G: bypassed ===== -->
+    <g>
+      <rect x="34" y="1056" width="220" height="90" rx="7" fill="transparent" stroke="var(--faint)" stroke-dasharray="5 4"/>
+      <text class="n-title" x="48" y="1078" fill="#c7d2dd">sensing / LiDAR</text>
+      <text class="n-sub" x="48" y="1096">点云、点云地图、NDT 匹配</text>
+      <text class="n-sub" x="48" y="1112">launch_sensing/perception:=false</text>
+      <text class="n-sub" x="48" y="1128">被 RTK + waypoint 取代</text>
+    </g>
+    <g>
+      <rect x="272" y="1056" width="230" height="90" rx="7" fill="transparent" stroke="var(--faint)" stroke-dasharray="5 4"/>
+      <text class="n-title" x="286" y="1078" fill="#c7d2dd">localization（标准）</text>
+      <text class="n-sub" x="286" y="1096">ndt_pose_estimator / pose_twist</text>
+      <text class="n-sub" x="286" y="1112">launch_localization:=false</text>
+      <text class="n-sub" x="286" y="1128">rtk_sim_pose 名义顶替，但见缺口</text>
+    </g>
+    <g>
+      <rect x="520" y="1056" width="250" height="90" rx="7" fill="transparent" stroke="var(--faint)" stroke-dasharray="5 4"/>
+      <text class="n-title" x="534" y="1078" fill="#c7d2dd">upstream planning</text>
+      <text class="n-sub" x="534" y="1096">scenario_planning / behavior / launch</text>
+      <text class="n-sub" x="534" y="1112">launch_planning:=false</text>
+      <text class="n-sub" x="534" y="1128">rtk_waypoint_follower 独占 trajectory</text>
+    </g>
+    <g>
+      <rect x="788" y="1056" width="250" height="90" rx="7" fill="transparent" stroke="var(--faint)" stroke-dasharray="5 4"/>
+      <text class="n-title" x="802" y="1078" fill="#c7d2dd">external_velocity_limit_selector</text>
+      <text class="n-sub" x="802" y="1096">标准聚合 candidates → max_velocity</text>
+      <text class="n-sub" x="802" y="1112">随 upstream planning 一起未拉起</text>
+      <text class="n-sub" x="802" y="1128">C++ 键盘 limit 接口当前无消费者</text>
+    </g>
+  </svg>
+  </div>
+</section>
+
+<section>
+  <h2>2. 关键话题契约（定制栈实际数据流）</h2>
+  <p class="kv">仅列 <code>local-rtk</code> 相关边。「发布者/订阅者」按源码与 launch 推断，运行期请用第 4 节命令核实。</p>
+  <table>
+    <thead>
+      <tr><th>话题 / 服务</th><th>类型</th><th>发布者</th><th>订阅者</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="mono">/simulation/debug/localization/pose_estimator/pose_with_covariance</td>
+        <td><span class="mono">PoseWithCovarianceStamped</span></td>
+        <td>simple_planning_simulator（debug remap）</td>
+        <td>rtk_sim_pose</td>
+        <td><span class="tag sim">仿真</span> ground truth 单帧位姿</td>
+      </tr>
+      <tr>
+        <td class="mono">/localization/pose_estimator/pose_with_covariance</td>
+        <td><span class="mono">PoseWithCovarianceStamped</span></td>
+        <td>rtk_sim_pose</td>
+        <td>（当前无回流消费者）</td>
+        <td><span class="tag gap">缺口</span> RTK 量级位姿，未成控制 odom</td>
+      </tr>
+      <tr>
+        <td class="mono">/localization/kinematic_state</td>
+        <td><span class="mono">Odometry</span></td>
+        <td>simple_planning_simulator（full_motion 直发）</td>
+        <td>rtk_waypoint_follower、trajectory_follower、cmd_gate、keyboard</td>
+        <td><span class="tag sim">仿真</span> 控制实际使用的 odom，非 rtk_sim_pose 输出</td>
+      </tr>
+      <tr>
+        <td class="mono">/localization/acceleration</td>
+        <td><span class="mono">AccelWithCovarianceStamped</span></td>
+        <td>simple_planning_simulator</td>
+        <td>trajectory_follower、cmd_gate</td>
+        <td><span class="tag std">保留</span> 标准控制输入</td>
+      </tr>
+      <tr>
+        <td class="mono">/planning/trajectory</td>
+        <td><span class="mono">Trajectory</span></td>
+        <td>rtk_waypoint_follower（唯一）</td>
+        <td>trajectory_follower、cmd_gate、operation_mode 相关</td>
+        <td><span class="tag ok">替换</span> 上游 planning 关闭后的唯一轨迹源</td>
+      </tr>
+      <tr>
+        <td class="mono">/control/command/gear_cmd</td>
+        <td><span class="mono">GearCommand</span></td>
+        <td>rtk_waypoint_follower（唯一，QoS{1}.transient_local）</td>
+        <td>车辆执行（仿真/实车）</td>
+        <td><span class="tag ok">替换</span> cmd_gate 档位输出已改道隔离</td>
+      </tr>
+      <tr>
+        <td class="mono">/control/vehicle_cmd_gate/gear_cmd</td>
+        <td><span class="mono">GearCommand</span></td>
+        <td>vehicle_cmd_gate（改道后）</td>
+        <td>（隔离，不接车辆）</td>
+        <td><span class="tag ok">替换</span> 避免与 follower 双写档位</td>
+      </tr>
+      <tr>
+        <td class="mono">/control/trajectory_follower/control_cmd</td>
+        <td><span class="mono">Control</span></td>
+        <td>trajectory_follower</td>
+        <td>vehicle_cmd_gate（override 键盘模式时经 merged 插入）</td>
+        <td><span class="tag std">保留</span> 标准跟随输出</td>
+      </tr>
+      <tr>
+        <td class="mono">/control/command/control_cmd</td>
+        <td><span class="mono">Control</span></td>
+        <td>vehicle_cmd_gate</td>
+        <td>车辆执行（仿真/实车）</td>
+        <td><span class="tag std">保留</span> 最终纵向/横向指令</td>
+      </tr>
+      <tr>
+        <td class="mono">/planning/scenario_planning/max_velocity</td>
+        <td><span class="mono">VelocityLimit</span></td>
+        <td>keyboard_speed_control（Python，limit）</td>
+        <td>rtk_waypoint_follower（夹紧轨迹速度）</td>
+        <td><span class="tag ok">替换</span> 当前键盘控速主用路径</td>
+      </tr>
+      <tr>
+        <td class="mono">/planning/scenario_planning/max_velocity_candidates</td>
+        <td><span class="mono">VelocityLimit[]</span></td>
+        <td>keyboard_speed_controller（C++，limit）</td>
+        <td>external_velocity_limit_selector（当前未拉起）</td>
+        <td><span class="tag gap">未连</span> 生产建议接口，需 selector</td>
+      </tr>
+      <tr>
+        <td class="mono">/keyboard/merged_control_cmd</td>
+        <td><span class="mono">Control</span></td>
+        <td>keyboard_speed_*（override）</td>
+        <td>vehicle_cmd_gate（需把 input/control_cmd 重映射到此）</td>
+        <td><span class="tag gap">台架</span> 仅调试，不作验收配置</td>
+      </tr>
+      <tr>
+        <td class="mono">/rtk_nav/{status,goal_reached,current_index,full_route,key_points,map_list}</td>
+        <td><span class="mono">String/Bool/Int32/Path/MarkerArray</span></td>
+        <td>rtk_waypoint_follower</td>
+        <td>rtk_rviz_plugin、RViz 显示</td>
+        <td><span class="tag ok">替换</span> route/key_points/map_list 用 transient_local</td>
+      </tr>
+      <tr>
+        <td class="mono">/rtk_nav/{set_start,set_end,load_map} + Svc start/reset/set_pause/next_round</td>
+        <td><span class="mono">Int32/String / Trigger/SetBool</span></td>
+        <td>rtk_rviz_plugin</td>
+        <td>rtk_waypoint_follower</td>
+        <td><span class="tag ok">替换</span> 面板操作入口</td>
+      </tr>
+      <tr>
+        <td class="mono">/gate/open</td>
+        <td><span class="mono">String</span></td>
+        <td>rtk_rviz_plugin</td>
+        <td>rtk_waypoint_follower（闸机放行）</td>
+        <td><span class="tag ok">替换</span> 闸机停靠逻辑</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>3. 两个必须写进部署结论的要点</h2>
+
+  <div class="note callout warn" style="margin-bottom:12px">
+    <b>缺口 1 · 定位未真正闭环。</b>
+    <code>rtk_sim_pose</code> 只把 ground truth 加噪后发到 <code>/localization/pose_estimator/pose_with_covariance</code>；
+    它<strong>不发</strong> <code>/localization/kinematic_state</code>。而 <code>simple_planning_simulator</code> 以 <code>full_motion</code> 运行，
+    自己直发 <code>/localization/kinematic_state</code> 与 <code>/localization/acceleration</code>。标准 localization 融合已被 <code>launch_localization:=false</code> 关闭，
+    因此当前 follower / controller 用的是<strong>仿真器直发的 odom</strong>，RTK 噪声位姿只是并行的观测输出。
+    这张图把它标成独立观测边，不画成闭环，以免误导。
+  </div>
+  <div class="note callout">
+    <b>缺口 2 · 两套键盘控速接口不同，且只有一套接通。</b>
+    Python <code>keyboard_speed_control</code>（RViz 面板当前实际拉起）limit 模式直发
+    <code>/planning/scenario_planning/max_velocity</code>，被 <code>rtk_waypoint_follower</code> 订阅并夹紧轨迹速度，已验证生效。
+    C++ <code>keyboard_speed_controller</code> limit 模式发 <code>…max_velocity_candidates</code>，
+    设计上是交给标准 <code>external_velocity_limit_selector</code> 聚合的生产接口，但 rtk_nav 关闭了上游 planning，
+    该 selector 未拉起，candidates 当前<strong>无消费者</strong>。要在实车/完整栈用 C++ 版，必须显式拉起 selector 或重映射话题。
+  </div>
+
+  <h3>被替换 / 旁路 / 保留清单</h3>
+  <table>
+    <thead><tr><th>类别</th><th>标准 Autoware</th><th>定制栈处置</th><th>依据</th></tr></thead>
+    <tbody>
+      <tr><td><span class="tag ok">替换</span></td><td>sensing / LiDAR 点云 + 点云地图</td><td>不加载，改 RTK + waypoint 地图</td><td>launch_sensing/perception:=false</td></tr>
+      <tr><td><span class="tag ok">替换</span></td><td>NDT / LiDAR-map localization</td><td>rtk_sim_pose（仿真）；实车拟换 nmea_navsat_driver + autoware_gnss_poser</td><td>rtk_sim_pose 源码注释</td></tr>
+      <tr><td><span class="tag ok">替换</span></td><td>upstream scenario/behavior planning</td><td>rtk_waypoint_follower 独占 /planning/trajectory</td><td>launch_planning:=false</td></tr>
+      <tr><td><span class="tag ok">替换</span></td><td>shift_decider / cmd_gate 档位输出</td><td>改道隔离，档位由 follower 直发</td><td>output_gear_cmd 重映射</td></tr>
+      <tr><td><span class="tag std">保留</span></td><td>trajectory_follower、control、vehicle_cmd_gate、operation_mode、vehicle status</td><td>原样复用</td><td>control.launch.xml 单独拉起</td></tr>
+      <tr><td><span class="tag sim">仿真</span></td><td>车辆动力学 / 感知目标</td><td>simple_planning_simulator + dummy perception（实车换 CAN 转换）</td><td>tier4_simulator + perception_simulation</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>4. 运行期核实命令</h2>
+  <p class="kv">下列命令用于把上面的「推断边」核对成「实测边」。在 <code>aw_dev</code> 容器内、目标栈已启动时执行。</p>
+  <pre><span class="cmt"># 节点是否在（应看到 rtk_waypoint_follower / rtk_sim_pose / 键盘节点 / 控制链）</span>
+ros2 node list | grep -E 'rtk|keyboard|trajectory_follower|vehicle_cmd_gate|simulator'
+
+<span class="cmt"># 核心边的发布者/订阅者数量与 QoS</span>
+ros2 topic info -v /planning/trajectory
+ros2 topic info -v /control/command/gear_cmd          <span class="cmt"># 期望仅 rtk_waypoint_follower 一个 publisher</span>
+ros2 topic info -v /localization/kinematic_state       <span class="cmt"># 期望 publisher=simulator，不是 rtk_sim_pose</span>
+ros2 topic info -v /localization/pose_estimator/pose_with_covariance
+ros2 topic info -v /simulation/debug/localization/pose_estimator/pose_with_covariance
+ros2 topic info -v /planning/scenario_planning/max_velocity
+ros2 topic info -v /planning/scenario_planning/max_velocity_candidates   <span class="cmt"># 当前订阅数常为 0</span>
+
+<span class="cmt"># 实际数据（各取一帧确认字段/频率/坐标系）</span>
+ros2 topic echo /planning/trajectory --once
+ros2 topic echo /control/command/gear_cmd --once
+ros2 topic echo /localization/kinematic_state --once
+ros2 topic echo /localization/pose_estimator/pose_with_covariance --once
+ros2 topic echo /keyboard_speed/status --once
+
+<span class="cmt"># TF 树（map/odom/base_link 帧关系）</span>
+ros2 run tf2_tools view_frames</pre>
+  <div class="note">
+    判读要点：<code>/control/command/gear_cmd</code> 若出现两个 publisher，说明 cmd_gate 改道未生效；
+    <code>/localization/kinematic_state</code> 的 publisher 若是 <code>rtk_*</code> 而非 simulator，说明定位闭环状态与本页描述不同，需以实测为准更新本图。
+  </div>
+</section>
+
+<footer>
+  依据源码/launch 静态核对生成，未启动实车或仿真栈。定制节点均位于
+  <code>src/local-rtk</code>（<code>rtk_localization</code>、<code>rtk_planner</code>、<code>rtk_map</code>、<code>rtk_rviz_plugin</code>、<code>keyboard_speed_control</code>、<code>keyboard_speed_controller</code>、<code>rtk_demos</code>）
+  与地图工具 <code>src/local/tools/gps_map_editor</code>。静态基线图 <code>install/systems.html</code> 未改动。
+</footer>
+
+</main>
+</body>
+</html>

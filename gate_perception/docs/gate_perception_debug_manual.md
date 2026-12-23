@@ -707,3 +707,280 @@ ls -lh /tmp/gate_training/dummy_v3/weights/
 **文档版本**：v1.0  
 **最后更新**：2026-12-21  
 **维护者**：Wayne Chen
+
+---
+
+## 8. 容器内 ONNX 推理闭环（实测验证版）
+
+> 日期：2026-12-21  
+> 容器：`aw_dev`（`ghcr.io/autowarefoundation/autoware:universe-devel-jazzy`）  
+> 容器 Python：`/opt/autoware-venv/bin/python3`（3.12.3）  
+> 本章所有命令均在 🖥 宿主机执行，通过 `docker exec` 进入容器。
+
+### 8.1 容器依赖安装（离线/镜像源）
+
+⚠️ **关键约束**：
+- 容器 venv 的 numpy 必须 < 2.0（cv_bridge 编译依赖 NumPy 1.x）
+- 容器 venv 不能装 opencv-python 5.x（与系统 OpenCV 4.6 / cv_bridge 冲突）
+- ultralytics 需要 torch，容器内网络通常无法下载；改用 ONNX Runtime 回退路径
+
+**步骤 1：安装 onnxruntime（清华镜像）**
+
+```bash
+docker exec aw_dev /opt/autoware-venv/bin/pip install \
+  -i https://pypi.tuna.tsinghua.edu.cn/simple \
+  --trusted-host pypi.tuna.tsinghua.edu.cn \
+  --timeout 60 \
+  onnxruntime==1.20.1
+```
+
+**期望输出**：`Successfully installed onnxruntime-1.20.1 ...`
+
+**步骤 2：降级 numpy（如果 pip 自动装了 2.x）**
+
+```bash
+docker exec aw_dev /opt/autoware-venv/bin/pip install \
+  -i https://pypi.tuna.tsinghua.edu.cn/simple \
+  --trusted-host pypi.tuna.tsinghua.edu.cn \
+  'numpy<2.0'
+```
+
+**步骤 3：卸载 opencv-python（如果存在）**
+
+```bash
+docker exec aw_dev /opt/autoware-venv/bin/pip uninstall -y opencv-python 2>/dev/null || true
+```
+
+**步骤 4：验证依赖**
+
+```bash
+docker exec aw_dev bash -lc '
+source /opt/ros/jazzy/setup.bash
+/opt/autoware-venv/bin/python3 -c "
+import numpy; print(\"numpy\", numpy.__version__)
+import cv2; print(\"cv2\", cv2.__version__)
+from cv_bridge import CvBridge; print(\"cv_bridge OK\")
+import onnxruntime as ort; print(\"ort\", ort.__version__)
+try:
+    from ultralytics import YOLO; print(\"ultralytics available\")
+except ImportError:
+    print(\"ultralytics not available (using ONNX fallback)\")
+"
+'
+```
+
+**期望输出**：
+```
+numpy 1.26.4
+cv2 4.6.0
+cv_bridge OK
+ort 1.20.1
+ultralytics not available (using ONNX fallback)
+```
+
+### 8.2 拷贝模型和测试数据到容器
+
+```bash
+# 拷贝 ONNX 模型
+docker cp /tmp/gate_training/dummy_v3/weights/best.onnx aw_dev:/tmp/gate_best.onnx
+
+# 拷贝 dummy 验证图片
+docker cp /tmp/gate_dummy_dataset/images/val aw_dev:/tmp/gate_dummy_val
+
+# 容器内整理目录
+docker exec aw_dev bash -lc '
+mkdir -p /tmp/gate_model/weights /tmp/gate_dataset/images/val
+cp /tmp/gate_best.onnx /tmp/gate_model/weights/best.onnx
+cp -a /tmp/gate_dummy_val/* /tmp/gate_dataset/images/val/
+ls /tmp/gate_model/weights/best.onnx
+ls /tmp/gate_dataset/images/val/ | head -5
+'
+```
+
+### 8.3 容器内 ONNX 推理验证
+
+```bash
+docker exec aw_dev bash -lc '
+GATE_MODEL_DIR=/tmp/gate_model \
+GATE_DATASET_DIR=/tmp/gate_dataset \
+/opt/autoware-venv/bin/python3 \
+  /home/aw/ws/autoware/src/local-rtk/gate_perception/tests/test_onnx_inference.py
+'
+```
+
+**期望输出**：
+```
+加载 ONNX: /tmp/gate_model/weights/best.onnx
+  输入: images [1, 3, 640, 640]
+  输出: output0 [1, 8, 8400]
+
+读取图片: /tmp/gate_dataset/images/val/gate_0024.jpg, shape=(480, 640, 3)
+  预处理后: (1, 3, 640, 640), dtype=float32, range=[0.000, 1.000]
+
+推理完成，输出 shape: (1, 8, 8400)
+
+检测结果:
+  类别: gate_left_open (id=0)
+  置信度: 0.989
+  边界框: (166.0, 301.9, 255.6, 432.1)
+
+可视化: /tmp/onnx_test_result.jpg
+
+✓ ONNX 推理测试完成
+```
+
+### 8.4 容器内 ROS2 端到端闭环测试
+
+**步骤 1：创建图像发布脚本**
+
+```bash
+cat > /tmp/gate_image_publisher.py <<'PY'
+#!/usr/bin/env python3
+import sys
+import cv2
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Image
+from cv_bridge import CvBridge
+
+img_path = sys.argv[1]
+rate_hz = float(sys.argv[2]) if len(sys.argv) > 2 else 10.0
+img = cv2.imread(img_path)
+if img is None:
+    raise SystemExit(f"cannot read image: {img_path}")
+rclpy.init()
+node = Node("gate_image_publisher")
+pub = node.create_publisher(Image, "/gate/perception/image_in", 10)
+bridge = CvBridge()
+msg = bridge.cv2_to_imgmsg(img, encoding="bgr8")
+timer = node.create_timer(1.0 / rate_hz, lambda: pub.publish(msg))
+rclpy.spin(node)
+PY
+chmod +x /tmp/gate_image_publisher.py
+docker cp /tmp/gate_image_publisher.py aw_dev:/tmp/gate_image_publisher.py
+```
+
+**步骤 2：启动节点 + 订阅者 + 发布器**
+
+```bash
+docker exec aw_dev bash -lc '
+set -e
+export ROS_DOMAIN_ID=142
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+export CYCLONEDDS_URI=""
+source /opt/ros/jazzy/setup.bash
+
+# 启动闸机感知节点（ONNX 回退路径）
+/opt/autoware-venv/bin/python3 \
+  /home/aw/ws/autoware/src/local-rtk/gate_perception/scripts/gate_detector_node.py \
+  --ros-args \
+  -p model_path:=/tmp/gate_model/weights/best.onnx \
+  -p confirm_frames:=3 \
+  -p min_confidence:=0.5 \
+  -p "class_names:=[gate_left_open,gate_left_closed,gate_right_open,gate_right_closed]" \
+  -p publish_debug_image:=false &
+NODE_PID=$!
+sleep 3
+
+if ! kill -0 $NODE_PID 2>/dev/null; then
+  echo "FAIL: node exited early"; exit 1
+fi
+echo "=== node alive PID=$NODE_PID ==="
+
+# 先启动 echo 订阅者（后台）
+timeout 20 ros2 topic echo /gate/open --once > /tmp/gate_open_result.txt 2>/dev/null &
+ECHO_PID=$!
+sleep 2
+
+# 再启动图像发布器
+/opt/autoware-venv/bin/python3 /tmp/gate_image_publisher.py \
+  /tmp/gate_dataset/images/val/gate_0024.jpg 10 &
+PUB_PID=$!
+
+# 等待 echo 结果
+wait $ECHO_PID 2>/dev/null || true
+echo "=== /gate/open result ==="
+cat /tmp/gate_open_result.txt 2>/dev/null || echo "(empty)"
+
+echo "=== status ==="
+timeout 3 ros2 topic echo /gate/perception/status --once 2>/dev/null || true
+
+kill $PUB_PID $NODE_PID 2>/dev/null || true
+wait $PUB_PID $NODE_PID 2>/dev/null || true
+echo "=== done ==="
+'
+```
+
+**期望输出**：
+```
+[WARN] [gate_detector]: ultralytics/torch 不可用，已切换到 onnxruntime ONNX 推理路径
+[INFO] [gate_detector]: 模型加载完成: /tmp/gate_model/weights/best.onnx, classes={0: 'gate_left_open', 1: 'gate_left_closed', 2: 'gate_right_open', 3: 'gate_right_closed'}
+[INFO] [gate_detector]: 闸机感知就绪: gates=['left', 'right'], confirm_frames=3, min_confidence=0.5
+=== node alive PID=xxxxx ===
+[INFO] [gate_detector]: 闸机确认开启，发布放行: left
+=== /gate/open result ===
+data: left
+---
+=== status ===
+data: '{"ts": ..., "gates": {"left": {"gate_id": "left", "state": "open", ...}, "right": {...}}}'
+---
+=== done ===
+```
+
+**验收标准**：
+- ✅ 节点启动成功，ONNX 回退路径生效
+- ✅ 状态机正确解析 4 类：`gates=['left', 'right']`
+- ✅ 连续 3 帧检测到 `gate_left_open` 后发布 `/gate/open`
+- ✅ `/gate/open` 消息内容为 `data: left`
+- ✅ 状态话题显示 `state: "open"`
+
+⚠️ **注意事项**：
+- 镜像发布器退出时的 `ExternalShutdownException` 是 kill 信号导致的正常退出
+- 节点退出时的 `publisher's context is invalid` 也是 shutdown 时序问题，不影响功能
+- 测试使用 `ROS_DOMAIN_ID=142` 避免与其他 ROS2 节点冲突
+
+### 8.5 故障排查
+
+**问题：cv_bridge 导入失败**
+```
+ImportError: numpy 1.x/2.x 不兼容
+```
+解决：`pip install 'numpy<2.0'`
+
+**问题：cv_bridge KeyError: 16**
+```
+KeyError: 16  (OpenCV 5.x CV_8UC3=64 vs 4.x CV_8UC3=16)
+```
+解决：`pip uninstall -y opencv-python`（回退到系统 OpenCV 4.6）
+
+**问题：ultralytics 导入失败但节点仍尝试使用**
+```
+ModuleNotFoundError: No module named 'torch'
+```
+解决：`pip uninstall -y ultralytics`（让节点走 ONNX 回退路径）
+
+**问题：/gate/open 收不到消息**
+```
+TIMEOUT
+```
+原因：DDS 发现延迟，echo 订阅者晚于消息发布。
+解决：先启动 echo 订阅者，再启动图像发布器（见 §8.4 步骤 2）。
+
+---
+
+## 9. 总结
+
+| 环节 | 宿主机 | 容器（ONNX 回退） | Orin（TensorRT） |
+|------|--------|-------------------|------------------|
+| 数据生成 | ✅ | - | - |
+| 模型训练 | ✅ | - | - |
+| ONNX 导出 | ✅ | - | - |
+| ONNX 推理验证 | ✅ | ✅ | - |
+| ROS2 节点接线 | ✅ | ✅ | - |
+| 端到端闭环 | ✅ | ✅ | 待实车 |
+| TensorRT C++ | - | - | 待实车 |
+
+**下一步**：
+1. 在 Orin 上安装 TensorRT，编译 C++ 节点（`gate_detector_trt`）
+2. 用实际摄像头数据重新训练模型（替换 dummy 数据）
+3. 集成到 RTK 导航栈（`/gate/open` → `rtk_waypoint_follower` 放行逻辑）

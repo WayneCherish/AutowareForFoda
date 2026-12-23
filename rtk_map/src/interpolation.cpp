@@ -120,6 +120,19 @@ void interpolate_waypoints(MapData & map, double interval_m)
         best = k;
       }
     }
+    // Fallback: segment_id 过滤后无候选时（hdmap POI 引用了不存在的段名），
+    // 退化为全量距离搜索，避免所有 POI 都吸附到 waypoint[0]。
+    if (best_d2 == std::numeric_limits<double>::max()) {
+      for (size_t k = 0; k < map.waypoints.size(); ++k) {
+        const double dx = map.waypoints[k].x - poi.xy.x;
+        const double dy = map.waypoints[k].y - poi.xy.y;
+        const double d2 = dx * dx + dy * dy;
+        if (d2 < best_d2) {
+          best_d2 = d2;
+          best = k;
+        }
+      }
+    }
     auto & ref = map.waypoints[best].poi_ref;
     ref = ref.empty() ? poi.id : ref + "," + poi.id;
     if (is_stop_poi(poi.type)) {

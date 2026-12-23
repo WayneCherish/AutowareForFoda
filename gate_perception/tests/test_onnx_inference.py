@@ -7,7 +7,7 @@ import onnxruntime as ort
 import cv2
 
 onnx_path = os.environ.get('GATE_MODEL_DIR', '/tmp/gate_training/dummy_v3') + '/weights/best.onnx'
-test_img_path = os.environ.get('GATE_DATASET_DIR', '/tmp/gate_dummy_dataset') + '/images/val/gate_0024.jpg'  # gate_left_open
+test_img_path = os.environ.get('GATE_DATASET_DIR', '/tmp/gate_dummy_dataset') + '/images/val/gate_0086.jpg'  # gate_left_open
 class_names = ['gate_left_open', 'gate_left_closed', 'gate_right_open', 'gate_right_closed']
 
 # 1. 加载 ONNX

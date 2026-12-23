@@ -210,6 +210,8 @@ python3 /home/aw/ws/autoware/src/local-rtk/rtk_demos/scripts/gen_demo_map.py \
 🖥 宿主机：
 
 ```bash
+xhost +local:
+
 docker run -d --rm --name autoware_sim --network host --entrypoint bash   -e DISPLAY=:0 -e QT_X11_NO_MITSHM=1 -e LIBGL_ALWAYS_SOFTWARE=1   -e CYCLONEDDS_URI=file:///cyclonedds.xml   -v /tmp/.X11-unix:/tmp/.X11-unix   -v /home/wayne/.cache/awtest/data:/home/aw/autoware_data   -v /home/wayne/.cache/awtest/ws:/home/aw/ws   -v /home/wayne/.cache/awtest/cyclonedds-wlan.xml:/cyclonedds.xml:ro   autoware-sim:custom   -lc 'sleep infinity'
 
 docker exec -it -u aw autoware_sim bash
