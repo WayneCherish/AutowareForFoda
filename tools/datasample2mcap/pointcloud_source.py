@@ -50,7 +50,7 @@ class PcdFileSource(PointCloudSource):
                       f"可用 --lidar virtual 生成占位点云", file=sys.stderr)
             return None
         try:
-            return load_pcd(path)
+            return sanitize_xyzi(load_pcd(path))
         except ValueError as exc:
             if self.strict:
                 raise
@@ -146,6 +146,18 @@ def _indexed_pcd_paths(index_path):
             if column < len(row) and row[column] and row[column] not in seen:
                 seen.append(row[column])
     return seen
+
+
+def sanitize_xyzi(raw):
+    """丢弃含 NaN/Inf 的点。RoboSense 等雷达会用 NaN 填充未回收的通道，
+    直接写进 MCAP 会让 Foxglove 的包围盒/着色统计失效。"""
+    values = array("f")
+    values.frombytes(raw)
+    keep = array("f")
+    for i in range(0, len(values), 4):
+        if math.isfinite(values[i]) and math.isfinite(values[i + 1]) and math.isfinite(values[i + 2]):
+            keep.extend(values[i:i + 4])
+    return keep.tobytes()
 
 
 def load_pcd(path):

@@ -154,6 +154,15 @@ python3 tools/datasample2mcap/convert.py <dataset_root> -o out.mcap \
 - **诚实性**：启动 stderr 警告 + 输出同目录 `.json` sidecar（`pointcloud_source` / `pointcloud_virtual` / `pointcloud_note` / 各通道消息数），topic 名与真实一致，避免切换时改 layout。
 - 真实 PCD 到位后只需 `--lidar auto`（或指向含 pcd 的目录），不改代码。
 
+### 真实点云已部分到位（2026-12-24）
+
+- 位置：`/home/wayne/文档/Trae-CN/temp_20261128_01/data-sample-update/pointclouds/`，57 个 PCD，**仅 front 一路**、平铺存放（CSV 期望 `pointclouds/front/...`）。
+- 其中 **50 个属于本数据集**（时间戳 1794900489~1794900518，与 CSV 索引逐一对上）；另外 7 个时间戳为 1797941392~1797941393，属另一段采集，**没有对应 CSV 索引，未转换**。
+- 格式：`FIELDS x y z intensity`、全 float32、`DATA binary`、78750 点/帧、1,260,188 字节；**含 NaN 无效点**（实测单帧 78750 → 有效 74018，丢 4732），已在 `sanitize_xyzi()` 中过滤，避免 Foxglove 包围盒/着色统计失效。
+- 坐标实测：x 3.96~80.8 m（全在前方）、y ±70 m、z −2.32~2.44 m，符合前视雷达。
+- 转换用合并视图 `/tmp/ds_merged`（csv/videos 指向 update 目录、manifest 指向原数据集、`pointclouds/front` 符号链接到平铺目录），`--lidar auto` 自动走 `PcdFileSource`。
+- 产物：`data-sample-realpcd.mcap`（294 MB / 3165 条，libmcap 0 problems）：front 点云 50 帧真实数据，其余 4 路雷达 0 条（无文件即跳过，不用虚拟点云冒充）；`data-sample-realpcd_50f.mcap` 为 5 秒冒烟版。
+
 ### 已知假设与遗留
 
 - **无相机/雷达外参**：所有传感器通道 `frame_id` 统一用 `base_link`，`/tf` 只有 `map→base_link`；外参文件到位后需新增静态 TF 并改 `frame_id`。
