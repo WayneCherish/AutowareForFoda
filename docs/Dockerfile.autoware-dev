@@ -1,0 +1,40 @@
+# ============================================================
+# Dockerfile.autoware-dev   —  自定义 Autoware Universe (Jazzy) 编译开发镜像
+# ============================================================
+# 基于 Tier IV 官方 universe-devel-jazzy（预装 ccache 编译加速），
+# 编译 C++ 包时用它。与 Dockerfile.autoware-sim 类似，只是基础镜像不同。
+#
+# 构建：
+#   docker build -f Dockerfile.autoware-dev -t autoware-dev:custom .
+#
+# 运行（替换原来的 ghcr.io/...universe-devel-jazzy 为 autoware-dev:custom）：
+#   docker run --rm --network host --entrypoint bash \
+#     -v /home/wayne/.cache/awtest/ws:/home/aw/ws \
+#     autoware-dev:custom -lc 'sleep infinity'
+
+ARG BASE=ghcr.io/autowarefoundation/autoware
+ARG TAG=universe-devel-jazzy
+FROM ${BASE}:${TAG}
+
+RUN sed -i \
+    's|http://azure.archive.ubuntu.com/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+    /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null \
+ || sed -i \
+    's|http://azure.archive.ubuntu.com/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+    /etc/apt/sources.list 2>/dev/null \
+ || true
+
+RUN if [ -f /etc/apt/sources.list.d/ros2.list ]; then \
+      sed -i \
+        's|http://packages.ros.org/ros2/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu|g' \
+        /etc/apt/sources.list.d/ros2.list; \
+    fi || true
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tmux \
+    vim \
+    python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+USER aw
+WORKDIR /home/aw

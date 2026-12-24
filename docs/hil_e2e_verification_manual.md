@@ -1,7 +1,8 @@
 # HiL 端到端验证操作手册
 
-> 版本: 1.0 | 日期: 2026-12-23
+> 版本: 1.1 | 日期: 2026-12-24
 > 目标: 验证 Map Editor ↔ Docker(autoware_sim) ↔ Orin 三方 UDP 通信与轨迹对比
+> 更新: 新增有线直连网络（192.168.100.0/24）与镜像对比链路（hil_compare_hub, 5502）的验证方式
 
 ## 0. 架构概览
 
@@ -37,10 +38,12 @@
 
 | 项目 | 要求 |
 |------|------|
-| Orin | `172.16.21.112:5500` (wlan0), g++ 17, cmake |
-| NUC (Docker host) | `172.16.21.x` 同网段, `autoware_sim` 容器运行 |
+| Orin | `192.168.100.2:5500` (eth0, 有线直连), g++ 9.4, cmake 3.16 |
+| NUC (Docker host) | `192.168.100.1` (enp88s0), `autoware_sim` 容器运行 (host network) |
 | Map Editor | Host 编译, 加载 `.hdmap` 文件 |
-| 网络 | Orin 与 NUC 在同一网段 `172.16.20.0/23` |
+| 网络 | Orin 与 NUC 有线直连，同一网段 `192.168.100.0/24` |
+
+> 网络细节与踩坑记录见 `docs/hil_network_setup_journey.md`。
 
 ## 2. Phase 1: Map Editor MapRequestServer 验证
 
@@ -299,19 +302,37 @@ Starting main loop...
 
 ### 5.1 启动顺序
 
-1. **[Host]** 启动 Map Editor, 加载地图, `:hil start 5500`
-2. **[Container: autoware_sim]** 启动 RTK 仿真 + gateway:
+1. **[Container: autoware_sim]** 启动 RTK 仿真 + gateway（含镜像输出到 NUC 5502）:
    ```bash
    ros2 launch rtk_demos rtk_nav.launch.xml \
      map_path:=/home/aw/autoware_data/maps/sample-map-planning \
      waypoint_map:=/home/aw/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap \
-     launch_rviz:=true \
-     enable_hil:=true
+     launch_rviz:=false enable_hil:=true \
+     hil_target_ip:=192.168.100.2 hil_target_port:=5500 \
+     hil_mirror_ip:=127.0.0.1 hil_mirror_port:=5502
    ```
-3. **[Orin]** 启动 hil_orin:
+   > 容器为 host network，`127.0.0.1` 即 NUC 宿主机；hub 在其他机器时填对应 IP。
+
+2. **[Container: autoware_sim]** 持续发布限速（否则 SPEED_CMD 只发一次）:
    ```bash
-   ./hil_main <NUC_IP> 5500 5500
+   ros2 topic pub --rate 2 /planning/scenario_planning/max_velocity \
+     autoware_internal_planning_msgs/msg/VelocityLimit "{max_velocity: 6.0}"
    ```
+
+3. **[Orin]** 启动 hil_orin（带镜像参数）:
+   ```bash
+   cd ~/hil_orin_deploy
+   ./bin/hil_orin 192.168.100.1 5500 5500 192.168.100.1 5502
+   #              上位机IP     端口  本地端口  镜像IP        镜像端口
+   ```
+
+4. **[Host/NUC]** 启动对比 hub（被动监听 5502）:
+   ```bash
+   /tmp/hil_compare_hub 5502 60 0.3
+   #                       端口  时长s  阈值m
+   ```
+
+> 说明：当前验证以 Docker `hil_gateway` 作为地图/指令源（Orin 通过 MAP_REQUEST 向 gateway 5501 要地图），Map Editor 可不启动。若需要 Map Editor 参与，见 Phase 1。
 
 ### 5.2 验证数据流
 
@@ -341,6 +362,49 @@ sudo tcpdump -i any udp port 5500 or udp port 5501 -n
 - [ ] 偏差计算合理 ( lateral RMS < 1m 初始)
 - [ ] C 键切换显示正常
 - [ ] 轨迹对比可视化正确 (参考 vs 实际)
+
+### 5.4 镜像对比（hil_compare_hub）验证
+
+**[Host/NUC]** 运行 hub 采集 60 秒：
+
+```bash
+/tmp/hil_compare_hub 5502 60 0.3
+```
+
+**预期输出（实测 2026-12-24）：**
+
+```
+========== HIL COMPARE REPORT ==========
+GLOBAL_TRAJ received : 12 (from 127.0.0.1)
+VEHICLE_STATE recv   : 4933
+CONTROL_CMD recv     : 2532
+Other msgs           : 120
+Reference points     : 12346
+
+-- Lateral deviation (Orin state projected onto Docker reference) --
+  samples      : 4730
+  mean         : -0.0098 m
+  RMS          : 0.2237 m
+  max abs      : 1.0780 m
+  heading RMS  : 0.0307 rad (1.76 deg)
+  heading max  : 0.2384 rad (13.66 deg)
+  threshold    : 0.300 m
+  RESULT       : PASS
+
+CSV written: /tmp/hil_compare.csv (4933 rows)
+```
+
+**判读：**
+- `GLOBAL_TRAJ received > 0`：Docker 镜像正常，参考轨迹已收到。
+- `VEHICLE_STATE recv` 持续增长：Orin 镜像正常。
+- `lat RMS` / `max abs`：横向偏差；`heading RMS/max`：航向偏差。
+- 大偏差通常集中在急弯段（弧长约 1815–1852 m，约 108° 转弯），属控制参数问题，非链路问题。
+- 结果写入 `/tmp/hil_compare.csv`，可用 Python/MATLAB 离线绘图对比。
+
+**常见异常：**
+- `GLOBAL_TRAJ=0`：Docker 未开镜像，或 `hil_mirror_ip` 配置错误。检查 gateway 日志应有 `Comparison mirror enabled: ...`。
+- `VEHICLE_STATE=0`：Orin 未带镜像参数启动，或镜像 IP/端口错误。检查 Orin 日志应有 `[MIRROR] mirroring to ...`。
+- hub 提前退出：确认未被 shell 会话回收（用 `setsid`/独立终端运行），或改用有限时长参数。
 
 ## 6. 故障排查
 

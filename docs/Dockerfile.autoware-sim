@@ -1,0 +1,54 @@
+# ============================================================
+# Dockerfile.autoware-sim   —  自定义 Autoware Universe (Jazzy) 运行时镜像
+# ============================================================
+# 基于 Tier IV 官方 universe-jazzy，固化开发时常用的几个工具，
+# 避免每次 `docker run` 新容器都要 apt-get install 一遍。
+#
+# 构建（基础镜像本地已有时秒级完成，只多一层 RUN）：
+#   docker build -f Dockerfile.autoware-sim -t autoware-sim:custom .
+#
+# 运行（替换原来的 ghcr.io/...universe-jazzy 为 autoware-sim:custom，其他不变）：
+#   docker run --rm --network host --entrypoint bash \
+#     -e CYCLONEDDS_URI=file:///cyclonedds.xml \
+#     -v /home/wayne/.cache/awtest/ws:/home/aw/ws \
+#     -v /home/wayne/.cache/awtest/cyclonedds-wlan.xml:/cyclonedds.xml:ro \
+#     -v /tmp/.X11-unix:/tmp/.X11-unix -e DISPLAY=$DISPLAY \
+#     autoware-sim:custom -lc 'sleep infinity'
+#
+# ── 需要新工具时：加在下面 RUN 里，docker build 重跑即可 ──
+# ── 基础镜像升级：改 BASE / TAG 两个 ARG 即可            ──
+
+ARG BASE=ghcr.io/autowarefoundation/autoware
+ARG TAG=universe-jazzy
+FROM ${BASE}:${TAG}
+
+# 改 Ubuntu 镜像源为清华源（基础镜像默认 azure.archive.ubuntu.com
+# 在 Docker build 的受限网络里非常慢甚至超时）
+RUN sed -i \
+    's|http://azure.archive.ubuntu.com/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+    /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null \
+ || sed -i \
+    's|http://azure.archive.ubuntu.com/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+    /etc/apt/sources.list 2>/dev/null \
+ || true
+
+# ROS 2 源也换成清华镜像（如果存在 ros2 source list 文件）
+RUN if [ -f /etc/apt/sources.list.d/ros2.list ]; then \
+      sed -i \
+        's|http://packages.ros.org/ros2/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu|g' \
+        /etc/apt/sources.list.d/ros2.list; \
+    fi || true
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tmux \
+    gdb \
+    net-tools \
+    iputils-ping \
+    vim \
+    && rm -rf /var/lib/apt/lists/*
+
+# tmux 默认 shell 设成 bash
+RUN echo 'set -g default-shell /bin/bash' >> /etc/tmux.conf
+
+USER aw
+WORKDIR /home/aw
