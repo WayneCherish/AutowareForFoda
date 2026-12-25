@@ -37,8 +37,10 @@ enum class MsgType : uint16_t {
     SYNC = 8,           // bidirectional: sync/heartbeat
     MAP_META = 9,       // map editor -> all: map identification metadata (scene_id + checksum)
     MAP_REQUEST = 10,   // Orin -> map editor: request global trajectory + map metadata
-    GATE_POINTS = 11    // map editor -> all: gate stop points (arc-length + side) so the
-                        // lower computer can wait at closed gates
+    GATE_POINTS = 11,   // map editor -> all: gate stop points (arc-length + side) so the
+                        // lower computer can wait at closed gates,
+    POSE_CMD = 12,      // upper -> lower: inject reference vehicle pose (HiL mode)
+    DIAG_SNAPSHOT = 13  // lower -> mirror: diagnostic snapshot for map editor comparison
 };
 
 // Payload structures
@@ -175,6 +177,39 @@ struct HilGatePoints {
     uint32_t count;       // number of gate points
     int64_t timestamp_us; // when sent
     // followed by count * HilGatePoint
+};
+#pragma pack(pop)
+
+// POSE_CMD payload: Docker injects reference vehicle pose for HiL mode.
+#pragma pack(push, 1)
+struct HilPoseCmd {
+    double x, y, theta;   // world-frame pose
+    double v;             // current speed (m/s), optional for lookahead
+    int64_t ts_us;        // pose timestamp (microseconds)
+    uint32_t seq;
+};
+
+// DIAG_SNAPSHOT payload: Orin sends diagnostic geometry for map editor comparison.
+struct HilDiagSnapshot {
+    // Injected pose (forwarded)
+    double pose_x, pose_y, pose_theta;
+    int64_t pose_ts_us;
+    // Lifecycle
+    uint8_t lifecycle_state;  // 0=WAIT_MAP,1=WAIT_POSE,2=ACTIVE,3=STALE
+    uint8_t map_ready;
+    uint8_t pose_ready;
+    uint8_t pad0;
+    // Local path point count (ego frame)
+    uint32_t local_point_count;
+    // Lookahead and control geometry
+    double lookahead_distance;
+    double lookahead_x, lookahead_y;
+    double target_speed;
+    double target_curvature;
+    double target_radius;
+    double steer_angle;
+    double wheelbase;
+    int64_t ts_us;
 };
 #pragma pack(pop)
 
