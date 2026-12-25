@@ -10,8 +10,9 @@
  * Output: CONTROL_CMD (50 Hz), DIAG_SNAPSHOT (10 Hz) to comparison mirror
  *
  * Build (x86 local):
- *   g++ -std=c++17 -O2 -I include -I ../hil_transport/include -I ../hil_core/include \
- *       src/*.cpp ../hil_transport/src/udp_transport.cpp ../hil_core/src/vehicle_model.cpp \
+ *   g++ -std=c++17 -O2 -I include -I ../hil_transport/include -I ../hil_core/include
+ *       src/main.cpp src/local_path.cpp src/path_planner.cpp
+ *       ../hil_transport/src/udp_transport.cpp ../hil_core/src/vehicle_model.cpp
  *       -o orin8g_in_loop -lpthread
  */
 
@@ -85,23 +86,29 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// DIAG_SNAPSHOT serialization + send.
+// DIAG_SNAPSHOT serialization + send (with full local path point array).
 //
-// Lightweight phase: transmit the fixed HilDiagSnapshot header (pose,
-// lifecycle flags, lookahead/control geometry) but NOT the local path point
-// array. The point count is still reported so the editor can size its buffer;
-// the full ego-frame point list is added in the final version per
-// ARCHITECTURE.md section 8, item 5.
+// Full version: transmit the fixed HilDiagSnapshot header (pose, lifecycle
+// flags, lookahead/control geometry) followed by local_point_count x
+// HilDiagPathPoint (ego-frame points). The map editor uses these to draw
+// the fixed-scale bottom-left ego-frame comparison view.
 //
 // `transport` and `mirror` are passed in explicitly so this helper stays a
 // free function and does not capture the main-loop state.
 // ---------------------------------------------------------------------------
 static void sendDiagSnapshot(
     const DiagSnapshot& snap,
+    const std::vector<LocalPathPoint>& local_points,
     UdpTransport& transport,
     MirrorSink& mirror,
     std::atomic<uint32_t>& seq_counter)
 {
+    // Build payload: header + point array.
+    const size_t header_size = sizeof(HilDiagSnapshot);
+    const size_t point_count = local_points.size();
+    const size_t payload_size = header_size + point_count * sizeof(HilDiagPathPoint);
+    std::vector<uint8_t> payload(payload_size);
+
     HilDiagSnapshot wire{};
     wire.pose_x = snap.pose_x;
     wire.pose_y = snap.pose_y;
@@ -111,7 +118,7 @@ static void sendDiagSnapshot(
     wire.map_ready = snap.map_ready ? 1 : 0;
     wire.pose_ready = snap.pose_ready ? 1 : 0;
     wire.pad0 = 0;
-    wire.local_point_count = snap.local_point_count;
+    wire.local_point_count = static_cast<uint32_t>(point_count);
     wire.lookahead_distance = snap.lookahead_distance;
     wire.lookahead_x = snap.lookahead_x;
     wire.lookahead_y = snap.lookahead_y;
@@ -122,9 +129,19 @@ static void sendDiagSnapshot(
     wire.wheelbase = snap.wheelbase;
     wire.ts_us = snap.ts_us;
 
+    std::memcpy(payload.data(), &wire, header_size);
+    for (size_t i = 0; i < point_count; ++i) {
+        HilDiagPathPoint pt{};
+        pt.x_ego = local_points[i].x_ego;
+        pt.y_ego = local_points[i].y_ego;
+        pt.s_rel = local_points[i].s_rel;
+        pt.curvature = local_points[i].curvature;
+        std::memcpy(payload.data() + header_size + i * sizeof(HilDiagPathPoint), &pt, sizeof(pt));
+    }
+
     HilHeader hdr = make_header(MsgType::DIAG_SNAPSHOT, 2, seq_counter++, wire.ts_us);
-    transport.send(hdr, &wire, sizeof(wire));
-    mirror.send(hdr, &wire, sizeof(wire));
+    transport.send(hdr, payload.data(), payload_size);
+    mirror.send(hdr, payload.data(), payload_size);
 }
 
 int main(int argc, char** argv) {
@@ -138,7 +155,6 @@ int main(int argc, char** argv) {
     uint16_t mirror_port = 5502;
     double control_freq_hz = 50.0;
     int64_t pose_timeout_ms = 500;
-    int64_t route_timeout_ms = 2000;
     double wheelbase = 3.0;
     double max_steer = 0.5;
     double preview_time_s = 1.5;
@@ -355,7 +371,7 @@ int main(int argc, char** argv) {
                 snap.map_ready = route_ok;
                 snap.pose_ready = pose_ok;
                 snap.ts_us = now;
-                sendDiagSnapshot(snap, transport, mirror, *seq_counter);
+                sendDiagSnapshot(snap, {}, transport, mirror, *seq_counter);
             }
         };
 
@@ -408,10 +424,8 @@ int main(int argc, char** argv) {
         mirror.send(cmd_hdr, &cmd, sizeof(cmd));
 
         // Build and send DIAG_SNAPSHOT at lower rate (10 Hz).
-        // Lightweight phase: fixed header + lookahead/control geometry only.
-        // The local path point array is reserved for the final version (see
-        // ARCHITECTURE.md section 8, item 5); for now we report the point
-        // count so the editor knows how many ego-frame points are available.
+        // Full version: header + lookahead/control geometry + local path
+        // point array (ego frame) for the editor's bottom-left comparison view.
         int64_t diag_interval_us = 100000;  // 10 Hz
         if (now - last_diag_send->load() >= diag_interval_us) {
             last_diag_send->store(now);
@@ -435,7 +449,7 @@ int main(int argc, char** argv) {
             snap.wheelbase = wheelbase;
             snap.ts_us = now;
 
-            sendDiagSnapshot(snap, transport, mirror, *seq_counter);
+            sendDiagSnapshot(snap, lp.points, transport, mirror, *seq_counter);
         }
 
         // Log every 50 iterations (~1 s at 50 Hz)

@@ -211,6 +211,19 @@ struct HilDiagSnapshot {
     double wheelbase;
     int64_t ts_us;
 };
+
+// One local-path point in the ego frame (vehicle origin, heading = +x).
+// Appended after the fixed HilDiagSnapshot header when
+// `local_point_count > 0`. The editor draws these in a fixed-scale
+// bottom-left ego-frame view.
+#pragma pack(push, 1)
+struct HilDiagPathPoint {
+    double x_ego;      // ego-frame x (m), forward positive
+    double y_ego;      // ego-frame y (m), left positive
+    double s_rel;      // arc-length relative to the projected point (m)
+    double curvature;  // route geometric curvature at this point (1/m)
+};
+#pragma pack(pop)
 #pragma pack(pop)
 
 static_assert(sizeof(HilGatePoint) == 16, "HilGatePoint must be 16 bytes");
@@ -220,6 +233,9 @@ static_assert(sizeof(HilGatePoints) == 12, "HilGatePoints must be 12 bytes");
 static_assert(sizeof(HilMapMeta) == 16, "HilMapMeta must be 16 bytes");
 
 static_assert(sizeof(HilMapRequest) == 12, "HilMapRequest must be 12 bytes");
+
+static_assert(sizeof(HilDiagSnapshot) == 112, "HilDiagSnapshot must be 112 bytes");
+static_assert(sizeof(HilDiagPathPoint) == 32, "HilDiagPathPoint must be 32 bytes");
 
 static_assert(sizeof(HilVehicleState) == 80, "HilVehicleState must be 80 bytes");
 static_assert(sizeof(HilControlCmd) == 32, "HilControlCmd must be 32 bytes");
