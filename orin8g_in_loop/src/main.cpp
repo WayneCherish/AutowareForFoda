@@ -462,19 +462,32 @@ int main(int argc, char** argv) {
 
     scheduler.start();
 
-    // Send initial MAP_REQUEST to map editor (peer_port + 1)
-    {
+    // Periodically send MAP_REQUEST to map editor until route is received.
+    // This removes startup ordering dependency: the test harness can start
+    // listening after Orin boots, and Orin will retry every 1 s.
+    std::thread map_req_thread([&]() {
         HilMapRequest req{};
         req.request_id = 1;
-        req.ts_us = nowUs();
-        HilHeader req_hdr = make_header(MsgType::MAP_REQUEST, 2, 0, req.ts_us);
-        auto saved_ip = transport.config().peer_ip;
-        auto saved_port = transport.config().peer_port;
-        transport.setPeer(peer_ip, static_cast<uint16_t>(peer_port + 1));
-        transport.send(req_hdr, &req, sizeof(req));
-        transport.setPeer(saved_ip, saved_port);
-        std::cout << "[MAP_REQUEST] sent to " << peer_ip << ":" << (peer_port + 1) << std::endl;
-    }
+        uint32_t retry = 0;
+        while (g_running && !route_store.valid()) {
+            req.ts_us = nowUs();
+            HilHeader req_hdr = make_header(MsgType::MAP_REQUEST, 2, retry, req.ts_us);
+            transport.setPeer(peer_ip, static_cast<uint16_t>(peer_port + 1));
+            transport.send(req_hdr, &req, sizeof(req));
+            transport.setPeer(peer_ip, peer_port);
+            if (retry < 3 || retry % 5 == 0) {
+                std::cout << "[MAP_REQUEST] sent (retry=" << retry
+                          << ") to " << peer_ip << ":" << (peer_port + 1) << std::endl;
+            }
+            ++retry;
+            for (int i = 0; i < 10 && g_running && !route_store.valid(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        if (route_store.valid()) {
+            std::cout << "[MAP_REQUEST] route received after " << retry << " retries" << std::endl;
+        }
+    });
 
     // Wait for RX thread
     while (g_running) {
@@ -483,6 +496,7 @@ int main(int argc, char** argv) {
 
     std::cout << "Shutting down..." << std::endl;
     scheduler.stop();
+    if (map_req_thread.joinable()) map_req_thread.join();
     rx_thread.join();
     mirror.shutdown();
     transport.close();
