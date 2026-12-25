@@ -46,6 +46,7 @@
 
 #include "rtk_map/map_loader.hpp"
 #include "rtk_map/map_types.hpp"
+#include "hil_core/trajectory_store.hpp"
 
 namespace
 {
@@ -64,7 +65,9 @@ constexpr double kReverseSpeedScale = 1.0;   // 倒车速度缩放（负值表�
 constexpr size_t kProgressSearchForward = 20; // 前向搜索 4 m，避免近邻路段跳进度
 constexpr double kNoExternalLimit = 1.0e9;    // 未收到外部限速时的哨兵值
 constexpr size_t kGateHoldWindow = 20;        // 越过闸机零点后仍保持停车
-constexpr double kMaxGateSnapDistanceM = 15.0; // POI 与轨迹点的最大允许偏差
+constexpr double kDefaultGateSnapDistanceM = 15.0; // POI 与轨迹点的最大允许偏差（可被参数覆盖）
+constexpr double kDefaultCurveALatMax = 1.0;  // 弯道侧向加速度上限（m/s²）
+constexpr double kCurveALonAccel = 0.8;       // 弯道前后加/减速（m/s²），与 hil_core 一致
 
 struct GateWaypoint
 {
@@ -101,6 +104,11 @@ public:
     const double rate_hz = declare_parameter<double>("publish_rate_hz", 10.0);
     trajectory_lookahead_m_ = declare_parameter<double>("trajectory_lookahead_m", 100.0);
     frame_id_ = declare_parameter<std::string>("frame_id", "map");
+    gate_snap_distance_m_ = declare_parameter<double>("gate_snap_distance_m", kDefaultGateSnapDistanceM);
+    curve_a_lat_max_ = declare_parameter<double>("curve_a_lat_max", kDefaultCurveALatMax);
+    if (!(curve_a_lat_max_ > 0.0)) {
+      throw std::runtime_error("curve_a_lat_max 必须大于 0");
+    }
 
     if (map_path_.empty()) {
       throw std::runtime_error("参数 map_path 未设置（waypoint 地图 YAML 路径）");
@@ -218,6 +226,8 @@ public:
           end_index_ = last;
         }
         goal_reached_ = false;
+        publish_start_pose();
+        publish_status();
         RCLCPP_INFO(
           get_logger(), "set_start: index=%zu s=%.2f m", start_index_,
           map_.waypoints[start_index_].s);
@@ -509,7 +519,10 @@ private:
   // 下一轮/切图共用：将仿真车辆放回地图起点，轨迹保持停止，等待 Start。
   void publish_start_pose()
   {
-    const auto & wp = map_.waypoints.front();
+    // Start 索引 may be changed for debugging before navigation starts. The
+    // simulator pose must follow that selected trajectory point, not always the
+    // first point in the map.
+    const auto & wp = map_.waypoints[start_index_];
     geometry_msgs::msg::PoseWithCovarianceStamped pose;
     pose.header.frame_id = frame_id_;
     pose.header.stamp = now();
@@ -540,6 +553,7 @@ private:
     for (size_t i = 0; i < map_.waypoints.size(); ++i) {
       base_speed_[i] = (map_.waypoints[i].speed > 0.0) ? map_.waypoints[i].speed : 0.0;
     }
+    apply_curve_speed_cap();
 
     for (const auto & poi : map_.pois) {
       if (poi.type != "gate_wait") {
@@ -555,7 +569,7 @@ private:
         const double dx = map_.waypoints[i].x - poi.xy.x;
         const double dy = map_.waypoints[i].y - poi.xy.y;
         const double snap_distance = std::hypot(dx, dy);
-        if (snap_distance > kMaxGateSnapDistanceM) {
+        if (snap_distance > gate_snap_distance_m_) {
           RCLCPP_WARN(
             get_logger(),
             "忽略无法可靠吸附的闸机 POI '%s' (id=%s): POI=(%.3f, %.3f), "
@@ -579,6 +593,53 @@ private:
           poi.id.c_str(), gate_id.c_str());
       }
     }
+  }
+
+  // 依据航向曲率计算逐点限速，直接复用 hil_core::apply_curve_speed_limit()，
+  // 消除与下位机 hil_orin 之间的两份实现漂移。构建 hil_core::GlobalTrajectory
+  // （复用地图已算好的 s/yaw/speed），调用共享函数后把结果写回 base_speed_。
+  // cruise=0 表示不额外施加上限，仅做曲率限速，保持与旧内联实现一致的行为。
+  void apply_curve_speed_cap()
+  {
+    const size_t n = map_.waypoints.size();
+    if (n < 3) {
+      return;
+    }
+    hil_core::GlobalTrajectory traj;
+    traj.waypoints.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+      const auto & wp = map_.waypoints[i];
+      hil_core::Waypoint w;
+      w.x = wp.x;
+      w.y = wp.y;
+      w.yaw = wp.yaw;
+      w.speed = base_speed_[i];
+      w.s = wp.s;
+      traj.waypoints.push_back(w);
+    }
+    traj.total_length = map_.waypoints.back().s;
+
+    hil_core::CurveSpeedParams params;
+    params.a_lat_max = curve_a_lat_max_;
+    params.a_lon_brake = kCurveALonAccel;
+    params.a_lon_accel = kCurveALonAccel;
+
+    const hil_core::GlobalTrajectory limited =
+      hil_core::apply_curve_speed_limit(traj, /*cruise=*/0.0, params);
+
+    double min_cap = limited.waypoints.empty() ? 0.0 : limited.waypoints[0].speed;
+    size_t min_idx = 0;
+    for (size_t i = 0; i < limited.waypoints.size(); ++i) {
+      base_speed_[i] = limited.waypoints[i].speed;
+      if (limited.waypoints[i].speed < min_cap) {
+        min_cap = limited.waypoints[i].speed;
+        min_idx = i;
+      }
+    }
+    RCLCPP_INFO(
+      get_logger(),
+      "curve speed cap applied (hil_core): a_lat_max=%.2f m/s^2, min cap=%.2f m/s at s=%.1f",
+      curve_a_lat_max_, min_cap, map_.waypoints[min_idx].s);
   }
 
   static bool contains_poi(const std::string & poi_ref, const std::string & id)
@@ -852,6 +913,16 @@ private:
       }
       json << "\"" << gate.gate_id << "\":\"" << state << "\"";
     }
+    json << "},\"gate_points\":{";
+    for (size_t i = 0; i < gate_waypoints_.size(); ++i) {
+      const auto & gate = gate_waypoints_[i];
+      if (i != 0) {
+        json << ",";
+      }
+      json << "\"" << gate.gate_id << "\":{\"index\":" << gate.index
+           << ",\"s\":" << map_.waypoints[gate.index].s
+           << ",\"side\":\"" << gate.gate_id << "\"}";
+    }
     json << "}}";
 
     std_msgs::msg::String msg;
@@ -863,6 +934,7 @@ private:
   std::string frame_id_{"map"};
   double waypoint_interval_m_{0.20};
   double trajectory_lookahead_m_{100.0};
+  double gate_snap_distance_m_{kDefaultGateSnapDistanceM};
   rtk_map::MapData map_;
 
   std::vector<double> base_speed_;
@@ -905,6 +977,7 @@ private:
   rclcpp::Subscription<autoware_internal_planning_msgs::msg::VelocityLimit>::SharedPtr
     sub_velocity_limit_;
   double external_speed_limit_{kNoExternalLimit};
+  double curve_a_lat_max_{kDefaultCurveALatMax};
   rclcpp::TimerBase::SharedPtr timer_traj_;
   rclcpp::TimerBase::SharedPtr timer_status_;
   rclcpp::TimerBase::SharedPtr timer_init_pose_;

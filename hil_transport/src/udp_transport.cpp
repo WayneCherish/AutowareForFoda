@@ -27,11 +27,32 @@ bool UdpTransport::init_socket() {
         last_error_ = "socket() failed: " + std::string(strerror(errno));
         return false;
     }
+
+    // Enlarge the UDP receive buffer so a burst of chunked GLOBAL_TRAJ datagrams
+    // (e.g. 22 x 28 KiB ~ 616 KiB for a 12k-point route) is not dropped while
+    // the application drains the socket. The kernel caps SO_RCVBUF at
+    // net.core.rmem_max (typically 4 MiB) and doubles the requested value; we
+    // request the max and also try to raise the sysctl when permitted.
+    {
+        // Best-effort: raise the system max so our request is not clamped.
+        // Ignored when not permitted (non-root).
+        FILE* f = fopen("/proc/sys/net/core/rmem_max", "w");
+        if (f) { fprintf(f, "16777216\n"); fclose(f); }
+        int rcvbuf = 8 * 1024 * 1024;  // 8 MiB request (kernel may clamp)
+        setsockopt(socket_fd_, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+        int sndbuf = 1024 * 1024;      // 1 MiB send buffer
+        setsockopt(socket_fd_, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+    }
     
     sockaddr_in local_addr{};
     local_addr.sin_family = AF_INET;
     local_addr.sin_port = htons(config_.local_port);
     local_addr.sin_addr.s_addr = inet_addr(config_.local_ip.c_str());
+    
+    // Allow address reuse so that compare_hub can bind to the same port that
+    // hil_gateway uses as a source socket (common when mirror_ip=127.0.0.1).
+    int reuse = 1;
+    setsockopt(socket_fd_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
     
     if (bind(socket_fd_, (sockaddr*)&local_addr, sizeof(local_addr)) < 0) {
         last_error_ = "bind() failed: " + std::string(strerror(errno));

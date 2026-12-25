@@ -305,11 +305,13 @@ void RtkNavPanel::update_controls()
   pause_button_->setEnabled(started_ && !goal_reached_);
   pause_button_->setText(paused_ ? "Resume" : "Pause");
 
-  // 运行中禁止改起终点、重置、下一轮和切图；暂停或本轮结束后恢复。
-  start_index_spin_->setEnabled(!running);
-  end_index_spin_->setEnabled(!running);
-  set_start_button_->setEnabled(!running);
-  set_end_button_->setEnabled(!running);
+  // Index selection is diagnostic input and remains usable when stopped or
+  // paused. The follower independently rejects changes during active driving.
+  // Reset/next-round/map switching remain restricted to non-running states.
+  start_index_spin_->setEnabled(true);
+  end_index_spin_->setEnabled(true);
+  set_start_button_->setEnabled(true);
+  set_end_button_->setEnabled(true);
   const bool has_map_selection = !map_combo_->currentData().toString().isEmpty();
   map_combo_->setEnabled(!running && has_map_selection);
   apply_map_button_->setEnabled(!running && has_map_selection);

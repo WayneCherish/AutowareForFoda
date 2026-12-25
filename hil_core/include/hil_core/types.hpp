@@ -20,7 +20,6 @@ struct Waypoint {
     double yaw{0.0};      // heading direction (rad, ENU: 0=east, CCW positive)
     double speed{0.0};    // speed limit (m/s)
     double s{0.0};        // cumulative arc length
-    std::string segment_id;
     bool reverse{false};
 };
 
@@ -45,6 +44,9 @@ struct VehicleState {
     double gear{0.0};     // gear (0=neutral, 1=forward, -1=reverse)
     double beta{0.0};     // slip angle (rad)
     int64_t timestamp_us{0};
+    double s{0.0};        // shared global-map arc length (m); -1 means unavailable
+    uint32_t waypoint_index{0};
+    bool has_s{false};
 };
 
 // Control command output
@@ -61,6 +63,17 @@ struct GateCmd {
     uint8_t action{0};    // 0=close, 1=open
     uint32_t seq{0};
     int64_t timestamp_us{0};
+};
+
+// A gate stop point on the global trajectory, identified by its arc-length
+// position and a side tag ("left"/"right") matching the GATE_CMD protocol.
+// The lower computer stops the vehicle before this point until a matching
+// GATE_CMD with action=open arrives. Mirrors the Docker-side gate logic in
+// rtk_waypoint_follower (gate_waypoints_ + opened_gates_).
+struct GatePoint {
+    double s{0.0};        // arc-length position along the trajectory (m)
+    std::string side;     // "left" or "right"
+    double snap_s{0.0};   // nearest waypoint arc length after snapping (m)
 };
 
 // Speed command

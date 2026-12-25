@@ -50,6 +50,15 @@ public:
     std::string last_sender_ip() const override { return last_sender_ip_; }
     uint16_t last_sender_port() const override { return last_sender_port_; }
     
+    // Access / mutate the peer address so a single socket can address multiple
+    // endpoints (e.g. send MAP_REQUEST to the map editor on peer_port+1, then
+    // restore peer_port for VEHICLE_STATE replies) without rebinding.
+    const TransportConfig& config() const { return config_; }
+    void setPeer(const std::string& ip, uint16_t port) {
+        config_.peer_ip = ip;
+        config_.peer_port = port;
+    }
+
     // Sequence number management
     uint32_t next_seq() { return ++seq_counter_; }
     void reset_seq() { seq_counter_ = 0; }

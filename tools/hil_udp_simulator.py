@@ -32,10 +32,12 @@ MSG_MAP_META = 9
 HEADER_FMT = '<IHHIqHH'
 HEADER_SIZE = struct.calcsize(HEADER_FMT)  # 24
 
-# HilVehicleState: 64 bytes
-# double x, y, theta, v, delta, gear, beta; int64_t ts_us
-STATE_FMT = '<dddddddd'
-STATE_SIZE = struct.calcsize(STATE_FMT)  # 64
+# HilVehicleState: 80 bytes (matches hil_transport/protocol.hpp)
+# double x, y, theta, v, delta, gear, beta; int64 ts_us; double s;
+# uint32 waypoint_index; uint32 flags
+# Wire layout is packed (no struct padding) — the C++ struct uses #pragma pack(push,1).
+STATE_FMT = '<7dqdII'
+STATE_SIZE = struct.calcsize(STATE_FMT)  # 80
 
 # HilMapMeta: 16 bytes
 # uint32 scene_id_len; uint32 checksum_len; int64 timestamp_us
@@ -51,7 +53,7 @@ TRAJPT_FMT = '<ddddddB'
 TRAJPT_SIZE = struct.calcsize(TRAJPT_FMT)  # 49
 
 assert HEADER_SIZE == 24, f"Header size mismatch: {HEADER_SIZE}"
-assert STATE_SIZE == 64, f"State size mismatch: {STATE_SIZE}"
+assert STATE_SIZE == 80, f"State size mismatch: {STATE_SIZE}"
 assert META_SIZE == 16, f"Meta size mismatch: {META_SIZE}"
 assert GTRAJ_SIZE == 12, f"GlobalTraj size mismatch: {GTRAJ_SIZE}"
 assert TRAJPT_SIZE == 49, f"TrajPoint size mismatch: {TRAJPT_SIZE}"
@@ -62,8 +64,16 @@ def make_header(msg_type, source_id, seq, timestamp_us, payload_len):
                        timestamp_us, source_id, payload_len)
 
 
-def make_vehicle_state(x, y, theta, v, delta, gear, beta, ts_us):
-    return struct.pack(STATE_FMT, x, y, theta, v, delta, gear, beta, ts_us)
+def make_vehicle_state(x, y, theta, v, delta, gear, beta, ts_us,
+                       s=0.0, waypoint_index=0, flags=0):
+    """Pack an 80-byte HilVehicleState payload.
+
+    ``s`` is the arc-length progress on the shared map (m); ``flags`` bit 0
+    marks ``s`` as valid. When following a map the caller should supply these
+    so the map editor can pair Docker vs Orin states at the same ``s``.
+    """
+    return struct.pack(STATE_FMT, x, y, theta, v, delta, gear, beta,
+                       ts_us, s, waypoint_index, flags)
 
 
 def make_map_meta(scene_id, checksum, ts_us):
@@ -395,6 +405,9 @@ def main():
                 seq += 1
                 globals_sent = True
 
+            s = 0.0
+            waypoint_index = 0
+            flags = 0
             if args.follow_map:
                 distance = args.speed * t
                 if not args.loop and distance >= cumulative[-1]:
@@ -411,12 +424,26 @@ def main():
                 if lateral != 0.0:
                     x += -math.sin(theta) * lateral
                     y += math.cos(theta) * lateral
+                # Arc-length progress on the shared map; flags bit 0 = s valid.
+                s = distance
+                flags = 1
+                # Nearest waypoint index (linear scan; map points are dense enough).
+                # This matches how hil_orin snaps to its trajectory store.
+                best_i = 0
+                best_d2 = 1e30
+                for i, (px, py) in enumerate(points):
+                    d2 = (px - x) * (px - x) + (py - y) * (py - y)
+                    if d2 < best_d2:
+                        best_d2 = d2
+                        best_i = i
+                waypoint_index = best_i
             else:
                 x, y, theta, v, delta = simulate_circle(t)
             ts_us = int(t * 1e6)
 
             header = make_header(MSG_VEHICLE_STATE, args.source_id, seq, ts_us, STATE_SIZE)
-            payload = make_vehicle_state(x, y, theta, v, delta, 1.0, 0.0, ts_us)
+            payload = make_vehicle_state(x, y, theta, v, delta, 1.0, 0.0, ts_us,
+                                         s=s, waypoint_index=waypoint_index, flags=flags)
             sock.sendto(header + payload, target)
 
             seq += 1

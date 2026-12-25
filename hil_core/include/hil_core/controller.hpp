@@ -26,12 +26,19 @@ public:
     // Reset integral terms
     void reset();
 
+    // Commanded cruise speed (m/s) the controller should drive toward.
+    // Supplied by the caller from the received SPEED_CMD. When <=0 the
+    // controller falls back to tracking the local trajectory point velocity.
+    void set_target_velocity(double v) { target_velocity_ = v; }
+    double target_velocity() const { return target_velocity_; }
+
 private:
     double kp_steer_{1.0};   // proportional gain for steering
     double ki_steer_{0.1};   // integral gain for steering
     double kp_speed_{0.5};   // proportional gain for speed
     
     double integral_steer_{0.0};
+    double target_velocity_{0.0};
 };
 
 }  // namespace hil_core

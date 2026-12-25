@@ -20,6 +20,7 @@ find_package(nav_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(visualization_msgs REQUIRED)
+find_package(hil_core REQUIRED)
 
 add_executable(rtk_waypoint_follower
   src/rtk_waypoint_follower.cpp
@@ -35,6 +36,7 @@ ament_target_dependencies(rtk_waypoint_follower
   std_srvs
   visualization_msgs
 )
+target_link_libraries(rtk_waypoint_follower hil_core::hil_core)
 
 install(TARGETS rtk_waypoint_follower
   DESTINATION lib/${PROJECT_NAME}

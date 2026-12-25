@@ -29,9 +29,19 @@
 
 #include <memory>
 #include <string>
+#include <sstream>
 #include <vector>
 #include <cstring>
 #include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <chrono>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
 
 using namespace hil_transport;
 
@@ -53,13 +63,34 @@ public:
     std::string target_ip = declare_parameter<std::string>("target_ip", "172.16.21.112");
     int target_port = declare_parameter<int>("target_port", 5500);
     int source_id = declare_parameter<int>("source_id", 1);
+    // Local bind port. Default 0 = ephemeral (kernel picks a free port). The
+    // gateway is primarily a sender; it does not need a fixed local port, and
+    // binding the same port as the target (e.g. 5500 on the same host) would
+    // make it receive its own datagrams back.
+    int local_port = declare_parameter<int>("local_port", 0);
+    // Re-broadcast interval for GLOBAL_TRAJ. The route is published once by
+    // rtk_waypoint_follower (transient_local), but UDP receivers (hil_orin,
+    // hil_compare_hub) may start after that single publish. Re-sending every
+    // N seconds lets late joiners reliably seed their trajectory store.
+    double global_traj_resend_hz = declare_parameter<double>("global_traj_resend_hz", 0.2);
+    // MAP_REQUEST server port. hil_orin sends MAP_REQUEST to peer_port+1
+    // (default 5501). We listen here explicitly rather than deriving from
+    // local_port (which is 0=ephemeral for the sender socket).
+    int map_request_port = declare_parameter<int>("map_request_port", 5501);
+    bool enable_map_request_server = declare_parameter<bool>("enable_map_request_server", true);
+    // Optional passive comparison tap. When enabled, each outbound control or
+    // cached-route datagram is also sent to this independent UDP endpoint. This
+    // lets hil_compare_hub receive the Docker reference and Orin results without
+    // competing for Orin's 5500 control socket.
+    std::string mirror_ip = declare_parameter<std::string>("mirror_ip", "");
+    int mirror_port = declare_parameter<int>("mirror_port", 5502);
 
     // Initialize UDP transport using TransportConfig
     TransportConfig config;
     config.peer_ip = target_ip;
     config.peer_port = static_cast<uint16_t>(target_port);
     config.source_id = static_cast<uint16_t>(source_id);
-    config.local_port = 5500;  // upper computer listens on 5500
+    config.local_port = static_cast<uint16_t>(local_port);
     transport_ = std::make_unique<UdpTransport>(config);
     source_id_ = static_cast<uint16_t>(source_id);
     seq_counter_ = 0;
@@ -67,6 +98,29 @@ public:
     RCLCPP_INFO(get_logger(), "HiL Gateway starting...");
     RCLCPP_INFO(get_logger(), "Target: %s:%d, Source ID: %d",
                 target_ip.c_str(), target_port, source_id);
+    mirror_enabled_ = !mirror_ip.empty();
+    if (mirror_enabled_) {
+      mirror_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
+      if (mirror_fd_ < 0) {
+        mirror_enabled_ = false;
+        RCLCPP_WARN(get_logger(),
+                    "Comparison mirror socket() failed: %s", strerror(errno));
+      }
+      mirror_addr_.sin_family = AF_INET;
+      mirror_addr_.sin_port = htons(static_cast<uint16_t>(mirror_port));
+      if (inet_pton(AF_INET, mirror_ip.c_str(), &mirror_addr_.sin_addr) != 1) {
+        if (mirror_fd_ >= 0) {
+          close(mirror_fd_);
+          mirror_fd_ = -1;
+        }
+        mirror_enabled_ = false;
+        RCLCPP_WARN(get_logger(),
+                    "Invalid mirror_ip '%s'; comparison mirror disabled", mirror_ip.c_str());
+      } else {
+        RCLCPP_INFO(get_logger(), "Comparison mirror enabled: %s:%d",
+                    mirror_ip.c_str(), mirror_port);
+      }
+    }
 
     // Subscribe to ROS2 topics
     sub_trajectory_ = create_subscription<autoware_planning_msgs::msg::Trajectory>(
@@ -89,7 +143,46 @@ public:
       "/localization/kinematic_state", rclcpp::QoS(10),
       std::bind(&HilGatewayNode::odomCallback, this, std::placeholders::_1));
 
+    // Subscribe to /rtk_nav/status to extract gate arc-length positions (Plan B1).
+    // The rtk_waypoint_follower publishes a JSON status every second that includes
+    // a "gate_points" object with each gate's index, s (arc-length), and side.
+    // We parse this and forward GATE_POINTS to Orin so the lower computer can
+    // hold at closed gates before they are opened via GATE_CMD.
+    sub_status_ = create_subscription<std_msgs::msg::String>(
+      "/rtk_nav/status", rclcpp::QoS(10),
+      std::bind(&HilGatewayNode::statusCallback, this, std::placeholders::_1));
+
     RCLCPP_INFO(get_logger(), "Subscribed to ROS2 topics");
+
+    // Periodic re-broadcast of the cached global trajectory so late-joining
+    // UDP receivers can seed their trajectory store. Only armed once the first
+    // full_route arrives (cached_route_ non-empty).
+    if (global_traj_resend_hz > 0.0) {
+      const auto period = std::chrono::duration<double>(1.0 / global_traj_resend_hz);
+      timer_resend_ = create_wall_timer(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::duration<double>(period)),
+        [this]() { resendGlobalTraj(); });
+    }
+
+    // Optional MAP_REQUEST server: listen on the configured port (default 5501)
+    // for datagrams from hil_orin and reply with the cached GLOBAL_TRAJ to the
+    // requester's source address. Mirrors the gps_map_editor map-server role.
+    if (enable_map_request_server) {
+      initMapRequestServer(map_request_port);
+    }
+  }
+
+  ~HilGatewayNode()
+  {
+    if (mirror_fd_ >= 0) {
+      close(mirror_fd_);
+      mirror_fd_ = -1;
+    }
+    if (map_req_fd_ >= 0) {
+      close(map_req_fd_);
+      map_req_fd_ = -1;
+    }
   }
 
 private:
@@ -144,14 +237,20 @@ private:
     // Convert ROS2 Path to HilGlobalTraj header + HilTrajPoint[] and send via UDP
     size_t n = msg->poses.size();
 
+    // Cache the serialized payload so we can re-broadcast it on a timer and
+    // serve MAP_REQUEST replies. Rebuild only when the route changes.
+    cached_route_payload_.clear();
+    cached_route_payload_.resize(sizeof(HilGlobalTraj) + n * sizeof(HilTrajPoint));
+    cached_route_count_ = static_cast<uint32_t>(n);
+    cached_route_interval_m_ = 0.2;
+      reference_waypoints_.clear();
+
     HilGlobalTraj traj_hdr{};
     traj_hdr.count = static_cast<uint32_t>(n);
     traj_hdr.interval_m = 0.2;  // default interval
 
     // Serialize header + points into a single contiguous payload buffer
-    std::vector<uint8_t> payload;
-    payload.resize(sizeof(HilGlobalTraj) + n * sizeof(HilTrajPoint));
-    std::memcpy(payload.data(), &traj_hdr, sizeof(HilGlobalTraj));
+    std::memcpy(cached_route_payload_.data(), &traj_hdr, sizeof(HilGlobalTraj));
     for (size_t i = 0; i < n; ++i) {
       const auto& pose = msg->poses[i].pose;
       HilTrajPoint pt{};
@@ -163,18 +262,187 @@ private:
       pt.v = 0.0;
       pt.delta = 0.0;
       pt.gear_reverse = 0;
-      std::memcpy(payload.data() + sizeof(HilGlobalTraj) + i * sizeof(HilTrajPoint),
+      std::memcpy(cached_route_payload_.data() + sizeof(HilGlobalTraj) + i * sizeof(HilTrajPoint),
                   &pt, sizeof(HilTrajPoint));
+      // Do not use nominal `i * interval` here: the route comes from the
+      // interpolated hdmap and carries exact cumulative arc length in the ROS
+      // Path only through its ordered point positions. Compute exact distances
+      // below so both sides use the same map metric.
     }
+    reference_waypoints_.reserve(n);
+    double exact_s = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+      if (i > 0) {
+        const auto& prev = msg->poses[i - 1].pose.position;
+        const auto& curr = msg->poses[i].pose.position;
+        exact_s += std::hypot(curr.x - prev.x, curr.y - prev.y);
+      }
+      ReferenceWaypoint rw;
+      rw.x = msg->poses[i].pose.position.x;
+      rw.y = msg->poses[i].pose.position.y;
+      rw.s = exact_s;
+      reference_waypoints_.push_back(rw);
+    }
+    // The full route is the synchronization baseline. Rebuild its projection
+    // cache before a fresh GLOBAL_TRAJ is sent to Orin and the comparison hub.
+    last_reference_index_ = 0;
+    last_reference_state_ = HilVehicleState{};
 
-    auto hdr = make_header(MsgType::GLOBAL_TRAJ, source_id_, seq_counter_++,
-                           now().nanoseconds() / 1000);
+    sendGlobalTraj();
+    RCLCPP_INFO(get_logger(), "Cached + sent GLOBAL_TRAJ with %u waypoints",
+                cached_route_count_);
+  }
 
-    if (!transport_->send(hdr, payload.data(), payload.size())) {
-      RCLCPP_ERROR(get_logger(), "Failed to send GLOBAL_TRAJ: %s", transport_->error_string().c_str());
+  // Send the cached global trajectory as a chunked GLOBAL_TRAJ datagram to the
+  // configured peer. Safe to call repeatedly (timer / MAP_REQUEST replies).
+  void sendGlobalTraj()
+  {
+    if (cached_route_payload_.empty()) {
       return;
     }
-    RCLCPP_INFO(get_logger(), "Sent GLOBAL_TRAJ with %u waypoints", traj_hdr.count);
+    auto hdr = make_header(MsgType::GLOBAL_TRAJ, source_id_, seq_counter_++,
+                           now().nanoseconds() / 1000);
+    if (!sendChunked(hdr, cached_route_payload_.data(), cached_route_payload_.size(),
+                     [this](const HilHeader& h, const uint8_t* data, size_t len) {
+                       if (!transport_->send(h, data, len)) {
+                         return false;
+                       }
+                       return sendMirrored(h, data, len);
+                     })) {
+      RCLCPP_ERROR(get_logger(), "Failed to send GLOBAL_TRAJ: %s",
+                   transport_->error_string().c_str());
+      return;
+    }
+    RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 5000,
+                         "Re-sent GLOBAL_TRAJ (%u waypoints)", cached_route_count_);
+  }
+
+  void resendGlobalTraj()
+  {
+    if (!cached_route_payload_.empty()) {
+      sendGlobalTraj();
+    }
+  }
+
+  bool sendMirrored(const HilHeader& header, const void* payload, size_t payload_len)
+  {
+    if (!mirror_enabled_ || mirror_fd_ < 0) {
+      return true;
+    }
+    auto buffer = encode(header, payload, payload_len);
+    const ssize_t sent = sendto(mirror_fd_, buffer.data(), buffer.size(), 0,
+                                (sockaddr*)&mirror_addr_, sizeof(mirror_addr_));
+    if (sent != static_cast<ssize_t>(buffer.size())) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                           "Comparison mirror sendto() failed: %s", strerror(errno));
+      return false;
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------------
+  // MAP_REQUEST server (port local_port+1, default 5501).
+  // hil_orin sends a MAP_REQUEST datagram on startup; we reply with the cached
+  // GLOBAL_TRAJ (chunked) to the requester's source address. This mirrors the
+  // gps_map_editor map-server contract so the lower computer can seed its
+  // trajectory store on demand rather than relying on a single startup push.
+  // ---------------------------------------------------------------------
+  void initMapRequestServer(int port)
+  {
+    map_req_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
+    if (map_req_fd_ < 0) {
+      RCLCPP_WARN(get_logger(), "MAP_REQUEST server: socket() failed: %s",
+                  strerror(errno));
+      return;
+    }
+    int reuse = 1;
+    setsockopt(map_req_fd_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+    if (bind(map_req_fd_, (sockaddr*)&addr, sizeof(addr)) < 0) {
+      RCLCPP_WARN(get_logger(), "MAP_REQUEST server: bind(%d) failed: %s",
+                  port, strerror(errno));
+      close(map_req_fd_);
+      map_req_fd_ = -1;
+      return;
+    }
+    // Non-blocking; polled by a timer.
+    int fl = fcntl(map_req_fd_, F_GETFL, 0);
+    fcntl(map_req_fd_, F_SETFL, fl | O_NONBLOCK);
+    RCLCPP_INFO(get_logger(), "MAP_REQUEST server listening on 0.0.0.0:%d", port);
+
+    timer_map_req_ = create_wall_timer(std::chrono::milliseconds(50),
+                                       [this]() { pollMapRequests(); });
+  }
+
+  void pollMapRequests()
+  {
+    if (map_req_fd_ < 0) return;
+    uint8_t buf[2048];
+    sockaddr_in sender{};
+    socklen_t slen = sizeof(sender);
+    ssize_t n = recvfrom(map_req_fd_, buf, sizeof(buf), 0,
+                         (sockaddr*)&sender, &slen);
+    if (n <= 0) return;
+
+    HilHeader hdr{};
+    const void* payload = nullptr;
+    size_t payload_len = 0;
+    if (!decode(buf, static_cast<size_t>(n), hdr, &payload, payload_len)) {
+      return;
+    }
+    if (hdr.msg_type != static_cast<uint16_t>(MsgType::MAP_REQUEST)) {
+      return;
+    }
+    char ipbuf[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &sender.sin_addr, ipbuf, sizeof(ipbuf));
+    RCLCPP_INFO(get_logger(), "MAP_REQUEST from %s:%d (request_id=%u); replying with cached route (%u pts)",
+                ipbuf, ntohs(sender.sin_port),
+                payload_len >= sizeof(HilMapRequest)
+                  ? static_cast<const HilMapRequest*>(payload)->request_id : 0u,
+                cached_route_count_);
+
+    if (cached_route_payload_.empty()) {
+      RCLCPP_WARN(get_logger(), "MAP_REQUEST: no cached route yet; cannot reply");
+      return;
+    }
+    // Reply directly to the requester's source address (not the default peer).
+    sockaddr_in reply{};
+    reply.sin_family = AF_INET;
+    reply.sin_port = sender.sin_port;
+    reply.sin_addr = sender.sin_addr;
+
+    auto rhdr = make_header(MsgType::GLOBAL_TRAJ, source_id_, seq_counter_++,
+                            now().nanoseconds() / 1000);
+    const uint8_t* data = cached_route_payload_.data();
+    size_t total = cached_route_payload_.size();
+    const size_t chunk_payload = kMaxChunkPayload;
+    size_t off = 0;
+    uint32_t idx = 0;
+    const uint32_t count = static_cast<uint32_t>((total + chunk_payload - 1) / chunk_payload);
+    while (off < total) {
+      const size_t take = std::min(chunk_payload, total - off);
+      std::vector<uint8_t> out(sizeof(HilChunkHeader) + take);
+      HilChunkHeader ch{};
+      ch.chunk_index = idx;
+      ch.chunk_count = count;
+      ch.payload_total = static_cast<uint32_t>(total);
+      ch.chunk_len = static_cast<uint32_t>(take);
+      ch.msg_type = static_cast<uint16_t>(MsgType::GLOBAL_TRAJ);
+      ch.flags = 0;
+      std::memcpy(out.data(), &ch, sizeof(ch));
+      std::memcpy(out.data() + sizeof(ch), data + off, take);
+      HilHeader chdr = rhdr;
+      auto enc = encode(chdr, out.data(), out.size());
+      sendto(map_req_fd_, enc.data(), enc.size(), 0,
+             (sockaddr*)&reply, sizeof(reply));
+      off += take;
+      ++idx;
+    }
+    RCLCPP_INFO(get_logger(), "MAP_REQUEST reply sent: %u chunks, %zu bytes",
+                count, total);
   }
 
   void gateCallback(const std_msgs::msg::String::SharedPtr msg)
@@ -195,11 +463,99 @@ private:
 
     auto hdr = make_header(MsgType::GATE_CMD, source_id_, cmd.seq, cmd.ts_us);
 
-    if (!transport_->send(hdr, &cmd, sizeof(cmd))) {
+    if (!transport_->send(hdr, &cmd, sizeof(cmd)) ||
+        !sendMirrored(hdr, &cmd, sizeof(cmd))) {
       RCLCPP_ERROR(get_logger(), "Failed to send GATE_CMD: %s", transport_->error_string().c_str());
       return;
     }
     RCLCPP_INFO(get_logger(), "Sent GATE_CMD: side=%d action=%d", cmd.side, cmd.action);
+  }
+
+  // Parse /rtk_nav/status JSON (Plan B1). We only need the "gate_points" object,
+  // which the follower publishes alongside the RViz-facing "gates" state map.
+  // Expected fragment:
+  //   "gate_points":{"gate_left_in":{"index":446,"s":888.73,"side":"gate_left_in"}, ...}
+  // The hand-rolled parser avoids adding a JSON dependency to this node.
+  void statusCallback(const std_msgs::msg::String::SharedPtr msg)
+  {
+    const std::string& json = msg->data;
+    const std::string key = "\"gate_points\":{";
+    const size_t key_pos = json.find(key);
+    if (key_pos == std::string::npos) {
+      return;  // No gate_points in this status message.
+    }
+    const size_t obj_start = key_pos + key.size();
+    const size_t obj_end = json.find('}', obj_start);
+    if (obj_end == std::string::npos) {
+      return;
+    }
+    const std::string body = json.substr(obj_start, obj_end - obj_start);
+    if (body.empty()) {
+      return;  // No gates.
+    }
+
+    // Build HilGatePoints payload: header + N x HilGatePoint.
+    std::vector<HilGatePoint> gates;
+    // Each entry looks like: "gate_left_in":{"index":446,"s":888.73,"side":"gate_left_in"}
+    // We split on "},{" boundaries and parse "s" and "side" per entry.
+    size_t pos = 0;
+    while (pos < body.size()) {
+      const size_t entry_start = body.find('{', pos);
+      if (entry_start == std::string::npos) break;
+      const size_t entry_end = body.find('}', entry_start);
+      if (entry_end == std::string::npos) break;
+      const std::string entry = body.substr(entry_start + 1, entry_end - entry_start - 1);
+
+      // Extract "s":<number>
+      double s = 0.0;
+      const size_t s_pos = entry.find("\"s\":");
+      if (s_pos != std::string::npos) {
+        s = std::strtod(entry.c_str() + s_pos + 4, nullptr);
+      }
+
+      // Extract "side":"<string>"
+      std::string side;
+      const size_t side_key = entry.find("\"side\":\"");
+      if (side_key != std::string::npos) {
+        const size_t side_val = side_key + 8;  // strlen("\"side\":\"")
+        const size_t side_end = entry.find('"', side_val);
+        if (side_end != std::string::npos) {
+          side = entry.substr(side_val, side_end - side_val);
+        }
+      }
+
+      HilGatePoint gp{};
+      gp.s = s;
+      std::strncpy(gp.side, side.c_str(), sizeof(gp.side) - 1);
+      gp.side[sizeof(gp.side) - 1] = '\0';
+      gates.push_back(gp);
+
+      pos = entry_end + 1;
+    }
+
+    if (gates.empty()) {
+      return;
+    }
+
+    // Serialize and send.
+    const int64_t ts_us = now().nanoseconds() / 1000;
+    std::vector<uint8_t> payload(sizeof(HilGatePoints) + gates.size() * sizeof(HilGatePoint));
+    HilGatePoints gph{};
+    gph.count = static_cast<uint32_t>(gates.size());
+    gph.timestamp_us = ts_us;
+    std::memcpy(payload.data(), &gph, sizeof(gph));
+    for (size_t i = 0; i < gates.size(); ++i) {
+      std::memcpy(payload.data() + sizeof(HilGatePoints) + i * sizeof(HilGatePoint),
+                  &gates[i], sizeof(HilGatePoint));
+    }
+
+    auto hdr = make_header(MsgType::GATE_POINTS, source_id_, seq_counter_++, ts_us);
+    if (!transport_->send(hdr, payload.data(), payload.size()) ||
+        !sendMirrored(hdr, payload.data(), payload.size())) {
+      RCLCPP_ERROR(get_logger(), "Failed to send GATE_POINTS: %s", transport_->error_string().c_str());
+      return;
+    }
+    RCLCPP_INFO(get_logger(), "Sent GATE_POINTS: %zu gate(s)", gates.size());
   }
 
   void velocityLimitCallback(const autoware_internal_planning_msgs::msg::VelocityLimit::SharedPtr msg)
@@ -212,7 +568,8 @@ private:
 
     auto hdr = make_header(MsgType::SPEED_CMD, source_id_, seq_counter_++, cmd.ts_us);
 
-    if (!transport_->send(hdr, &cmd, sizeof(cmd))) {
+    if (!transport_->send(hdr, &cmd, sizeof(cmd)) ||
+        !sendMirrored(hdr, &cmd, sizeof(cmd))) {
       RCLCPP_ERROR(get_logger(), "Failed to send SPEED_CMD: %s", transport_->error_string().c_str());
       return;
     }
@@ -221,7 +578,9 @@ private:
 
   void odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
   {
-    // Echo back vehicle state (for debugging/consistency check)
+    // This is the Docker reference vehicle state. It is deliberately sent only
+    // to the comparison mirror, never back into Orin's control socket: Orin is
+    // the state producer and must not consume its own reference stream.
     HilVehicleState state{};
     state.x = msg->pose.pose.position.x;
     state.y = msg->pose.pose.position.y;
@@ -233,26 +592,91 @@ private:
     state.beta = 0.0;
     state.ts_us = (static_cast<int64_t>(msg->header.stamp.sec) * 1000000000LL +
                    msg->header.stamp.nanosec) / 1000;
+    // Project the actual Docker pose onto the same map used for UDP dispatch.
+    // This gives the compare hub a common progress coordinate (`s`), allowing
+    // a true Docker-vs-Orin comparison instead of comparing independent clocks.
+    const HilVehicleState previous_state = last_reference_state_;
+    state.s = projectReferenceProgress(state.x, state.y);
+    state.waypoint_index = last_reference_index_;
+    state.flags = state.s >= 0.0 ? 1u : 0u;
+    last_reference_state_ = state;
 
     auto hdr = make_header(MsgType::VEHICLE_STATE, source_id_, seq_counter_++, state.ts_us);
 
-    if (!transport_->send(hdr, &state, sizeof(state))) {
-      RCLCPP_ERROR(get_logger(), "Failed to echo VEHICLE_STATE: %s", transport_->error_string().c_str());
+    if (!sendMirrored(hdr, &state, sizeof(state))) {
+      RCLCPP_ERROR(get_logger(), "Failed to mirror Docker VEHICLE_STATE: %s", transport_->error_string().c_str());
       return;
     }
-    RCLCPP_DEBUG(get_logger(), "Echoed VEHICLE_STATE: x=%.2f y=%.2f v=%.2f",
-                 state.x, state.y, state.v);
+    RCLCPP_DEBUG(get_logger(), "Mirrored Docker VEHICLE_STATE: s=%.2f x=%.2f y=%.2f v=%.2f",
+                 state.s, state.x, state.y, state.v);
   }
+
+  double projectReferenceProgress(double x, double y)
+  {
+    if (reference_waypoints_.empty()) {
+      return -1.0;
+    }
+    // First call after route load: do a full global search so the initial pose
+    // is seeded correctly regardless of where the vehicle starts on the map.
+    const bool seed_frame = (last_reference_index_ == 0 && last_reference_state_.s < 0.0);
+    size_t begin, end;
+    if (seed_frame) {
+      begin = 0;
+      end = reference_waypoints_.size() - 1;
+    } else {
+      // Bounded forward search avoids projecting onto an overlapping return leg.
+      begin = last_reference_index_ > 50 ? last_reference_index_ - 50 : 0;
+      end = std::min(reference_waypoints_.size() - 1,
+                     static_cast<size_t>(last_reference_index_) + 100);
+    }
+    size_t best = begin;
+    double best_d2 = std::numeric_limits<double>::max();
+    for (size_t i = begin; i <= end; ++i) {
+      const double dx = reference_waypoints_[i].x - x;
+      const double dy = reference_waypoints_[i].y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best = i;
+        best_d2 = d2;
+      }
+    }
+    last_reference_index_ = static_cast<uint32_t>(best);
+    return reference_waypoints_[best].s;
+  }
+
+  struct ReferenceWaypoint { double x{0.0}; double y{0.0}; double s{0.0}; };
 
   std::unique_ptr<UdpTransport> transport_;
   uint16_t source_id_;
   uint32_t seq_counter_;
+
+  // Passive comparison tap. A separate socket avoids rebinding the primary
+  // transport and lets the hub use its own fixed UDP port.
+  bool mirror_enabled_ = false;
+  int mirror_fd_ = -1;
+  sockaddr_in mirror_addr_{};
+
+  // Cached global trajectory payload (serialized HilGlobalTraj + points) so we
+  // can re-broadcast on a timer and answer MAP_REQUEST without re-parsing ROS.
+  std::vector<uint8_t> cached_route_payload_;
+  uint32_t cached_route_count_ = 0;
+  double cached_route_interval_m_ = 0.2;
+  std::vector<ReferenceWaypoint> reference_waypoints_;
+  HilVehicleState last_reference_state_{};
+  uint32_t last_reference_index_{0};
+  rclcpp::TimerBase::SharedPtr timer_resend_;
+
+  // MAP_REQUEST server: a small UDP socket on local_port+1 that replies to
+  // hil_orin's map requests with the cached GLOBAL_TRAJ.
+  int map_req_fd_ = -1;
+  rclcpp::TimerBase::SharedPtr timer_map_req_;
 
   rclcpp::Subscription<autoware_planning_msgs::msg::Trajectory>::SharedPtr sub_trajectory_;
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr sub_full_route_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_gate_;
   rclcpp::Subscription<autoware_internal_planning_msgs::msg::VelocityLimit>::SharedPtr sub_velocity_limit_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_odom_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_status_;
 };
 
 int main(int argc, char** argv)

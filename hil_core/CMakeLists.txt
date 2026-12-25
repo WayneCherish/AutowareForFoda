@@ -19,5 +19,25 @@ target_include_directories(hil_core PUBLIC
 target_compile_options(hil_core PRIVATE -Wall -Wextra)
 
 # Install
-install(TARGETS hil_core ARCHIVE DESTINATION lib)
+include(CMakePackageConfigHelpers)
+
+add_library(hil_core::hil_core ALIAS hil_core)
+
+install(TARGETS hil_core
+  EXPORT hil_coreTargets
+  ARCHIVE DESTINATION lib
+)
 install(DIRECTORY include/ DESTINATION include)
+
+install(EXPORT hil_coreTargets
+  FILE hil_coreTargets.cmake
+  NAMESPACE hil_core::
+  DESTINATION lib/cmake/hil_core
+)
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/hil_coreConfig.cmake"
+  "include(\"\${CMAKE_CURRENT_LIST_DIR}/hil_coreTargets.cmake\")\n"
+)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hil_coreConfig.cmake"
+  DESTINATION lib/cmake/hil_core
+)
