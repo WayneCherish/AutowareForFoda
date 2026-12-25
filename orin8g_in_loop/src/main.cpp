@@ -84,6 +84,49 @@ private:
     sockaddr_in addr_{};
 };
 
+// ---------------------------------------------------------------------------
+// DIAG_SNAPSHOT serialization + send.
+//
+// Lightweight phase: transmit the fixed HilDiagSnapshot header (pose,
+// lifecycle flags, lookahead/control geometry) but NOT the local path point
+// array. The point count is still reported so the editor can size its buffer;
+// the full ego-frame point list is added in the final version per
+// ARCHITECTURE.md section 8, item 5.
+//
+// `transport` and `mirror` are passed in explicitly so this helper stays a
+// free function and does not capture the main-loop state.
+// ---------------------------------------------------------------------------
+static void sendDiagSnapshot(
+    const DiagSnapshot& snap,
+    UdpTransport& transport,
+    MirrorSink& mirror,
+    std::atomic<uint32_t>& seq_counter)
+{
+    HilDiagSnapshot wire{};
+    wire.pose_x = snap.pose_x;
+    wire.pose_y = snap.pose_y;
+    wire.pose_theta = snap.pose_theta;
+    wire.pose_ts_us = snap.pose_ts_us;
+    wire.lifecycle_state = static_cast<uint8_t>(snap.lifecycle);
+    wire.map_ready = snap.map_ready ? 1 : 0;
+    wire.pose_ready = snap.pose_ready ? 1 : 0;
+    wire.pad0 = 0;
+    wire.local_point_count = snap.local_point_count;
+    wire.lookahead_distance = snap.lookahead_distance;
+    wire.lookahead_x = snap.lookahead_x;
+    wire.lookahead_y = snap.lookahead_y;
+    wire.target_speed = snap.target_speed;
+    wire.target_curvature = snap.target_curvature;
+    wire.target_radius = snap.target_radius;
+    wire.steer_angle = snap.steer_angle;
+    wire.wheelbase = snap.wheelbase;
+    wire.ts_us = snap.ts_us;
+
+    HilHeader hdr = make_header(MsgType::DIAG_SNAPSHOT, 2, seq_counter++, wire.ts_us);
+    transport.send(hdr, &wire, sizeof(wire));
+    mirror.send(hdr, &wire, sizeof(wire));
+}
+
 int main(int argc, char** argv) {
     std::signal(SIGINT, signalHandler);
 
@@ -262,7 +305,15 @@ int main(int argc, char** argv) {
     ControlScheduler scheduler(control_freq_hz, [&]() {
         int64_t now = nowUs();
 
-        // Lifecycle check
+        // ---- Lifecycle state machine ----
+        // WAIT_MAP  : no valid global route yet
+        // WAIT_POSE : route ready, but no fresh POSE_CMD within timeout
+        // ACTIVE    : route + fresh pose, running the control loop
+        // STALE     : anything broke mid-run (invalid local path, lost input)
+        //
+        // In every non-ACTIVE state we emit a zero CONTROL_CMD (accel=0,
+        // steer=0, gear=0) so the upper computer always sees a deterministic
+        // "do nothing" command instead of a stale last value.
         bool pose_ok = false;
         InjectedPose pose;
         if (pose_injector.get(pose, now, pose_timeout_ms * 1000)) {
@@ -272,15 +323,46 @@ int main(int argc, char** argv) {
         auto route = route_store.current();
         bool route_ok = route && route->valid;
 
+        LifecycleState state;
         if (!route_ok) {
-            lifecycle->store(LifecycleState::WAIT_MAP);
+            state = LifecycleState::WAIT_MAP;
+        } else if (!pose_ok) {
+            state = LifecycleState::WAIT_POSE;
+        } else {
+            state = LifecycleState::ACTIVE;
+        }
+        lifecycle->store(state);
+
+        // Helper: emit a safe zero command and (optionally) a diag snapshot.
+        auto emit_safe = [&](LifecycleState st, const DiagSnapshot* base) {
+            HilControlCmd safe{};
+            safe.accel = 0.0;
+            safe.steer = 0.0;
+            safe.gear = 0.0;
+            safe.ts_us = now;
+            HilHeader safe_hdr = make_header(MsgType::CONTROL_CMD, 2, (*seq_counter)++, safe.ts_us);
+            transport.send(safe_hdr, &safe, sizeof(safe));
+            mirror.send(safe_hdr, &safe, sizeof(safe));
+
+            int64_t diag_interval_us = 100000;  // 10 Hz
+            if (now - last_diag_send->load() >= diag_interval_us) {
+                last_diag_send->store(now);
+                DiagSnapshot snap;
+                if (base) {
+                    snap = *base;
+                }
+                snap.lifecycle = st;
+                snap.map_ready = route_ok;
+                snap.pose_ready = pose_ok;
+                snap.ts_us = now;
+                sendDiagSnapshot(snap, transport, mirror, *seq_counter);
+            }
+        };
+
+        if (state != LifecycleState::ACTIVE) {
+            emit_safe(state, nullptr);
             return;
         }
-        if (!pose_ok) {
-            lifecycle->store(LifecycleState::WAIT_POSE);
-            return;
-        }
-        lifecycle->store(LifecycleState::ACTIVE);
 
         // Extract local path
         double lookahead_distance = std::clamp(
@@ -295,6 +377,12 @@ int main(int argc, char** argv) {
 
         if (!lp.valid) {
             lifecycle->store(LifecycleState::STALE);
+            DiagSnapshot stale;
+            stale.pose_x = pose.x;
+            stale.pose_y = pose.y;
+            stale.pose_theta = pose.theta;
+            stale.pose_ts_us = pose.ts_us;
+            emit_safe(LifecycleState::STALE, &stale);
             return;
         }
 
@@ -319,7 +407,11 @@ int main(int argc, char** argv) {
         transport.send(cmd_hdr, &cmd, sizeof(cmd));
         mirror.send(cmd_hdr, &cmd, sizeof(cmd));
 
-        // Send DIAG_SNAPSHOT at lower rate (10 Hz)
+        // Build and send DIAG_SNAPSHOT at lower rate (10 Hz).
+        // Lightweight phase: fixed header + lookahead/control geometry only.
+        // The local path point array is reserved for the final version (see
+        // ARCHITECTURE.md section 8, item 5); for now we report the point
+        // count so the editor knows how many ego-frame points are available.
         int64_t diag_interval_us = 100000;  // 10 Hz
         if (now - last_diag_send->load() >= diag_interval_us) {
             last_diag_send->store(now);
@@ -332,7 +424,6 @@ int main(int argc, char** argv) {
             snap.lifecycle = LifecycleState::ACTIVE;
             snap.map_ready = true;
             snap.pose_ready = true;
-            snap.local_points = lp.points;
             snap.local_point_count = static_cast<uint32_t>(lp.points.size());
             snap.lookahead_distance = lp.lookahead_distance;
             snap.lookahead_x = lp.lookahead_x;
@@ -344,9 +435,7 @@ int main(int argc, char** argv) {
             snap.wheelbase = wheelbase;
             snap.ts_us = now;
 
-            HilHeader diag_hdr = make_header(MsgType::DIAG_SNAPSHOT, 2, (*seq_counter)++, snap.ts_us);
-            // Serialize DiagSnapshot to binary (simplified: skip for now, just send header)
-            // TODO: implement full serialization when protocol.hpp is extended
+            sendDiagSnapshot(snap, transport, mirror, *seq_counter);
         }
 
         // Log every 50 iterations (~1 s at 50 Hz)
