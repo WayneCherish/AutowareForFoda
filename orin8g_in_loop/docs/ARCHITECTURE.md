@@ -90,11 +90,12 @@ orin8g_in_loop/
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `control_freq_hz` | 50 | 控制线程周期 |
+| `pose_send_hz` | 10 | `POSE_CMD` 注入频率（Docker 侧，与 `publish_rate_hz` 对齐） |
 | `pose_timeout_ms` | 500 | 定位超时 → STALE |
 | `route_timeout_ms` | 2000 | 路线超时 → STALE |
-| `preview_time_s` | 1.5 | 预瞄时距（秒），预瞄距离 = v × preview_time |
-| `local_window_back_m` | 10 | 局部轨迹向后截取长度 |
-| `local_window_fwd_m` | 60 | 局部轨迹向前截取长度 |
+| `preview_time_s` | 1.5 | 预瞄时距（秒），固定值，预瞄距离 = v × 1.5，clamp [4,20] m |
+| `local_window_back_m` | 10 | 局部轨迹向后截取长度（已确认） |
+| `local_window_fwd_m` | 60 | 局部轨迹向前截取长度（已确认） |
 | `diag_send_hz` | 10 | 诊断快照发送频率（降低带宽） |
 
 ### 3.3 生命周期状态机
@@ -249,8 +250,17 @@ g++ -std=c++17 -O2 -I include -I ../hil_transport/include -I ../hil_core/include
 
 ## 8. 待确认事项（用户判断后再调整）
 
-1. `POSE_CMD` 的消息格式和发送频率（建议 ≥10 Hz，与 Docker 侧 `odomCallback` 对齐）。
-2. 全局路线是否需要显式 `route_id` + `checksum` 字段做版本控制（当前 `MAP_META` 已有，但 `GLOBAL_TRAJ` 本体无版本）。
-3. 局部轨迹截取窗口长度（`back_m` / `fwd_m`）的默认值。
-4. 预瞄时距 `T` 是否随速度变化（当前方案固定 1.5 s，预瞄距离 = v × T）。
-5. 诊断快照是否包含完整局部轨迹点列（带宽考虑），还是只含预瞄点 + 控制几何。
+## 8. 已确认决策（2026-12-25）
+
+1. **`POSE_CMD` 来源与频率**：来源为 Docker 侧 `hil_gateway` 的 `odomCallback`
+   （订阅 `/localization/kinematic_state`）。Docker 端 `rtk_waypoint_follower`
+   的 `publish_rate_hz` 默认 10.0 Hz，`hil_gateway` 的 `global_traj_resend_hz` 为 0.2 Hz。
+   因此 `POSE_CMD` 按 **10 Hz** 注入，与 Docker 轨迹发布节奏对齐；Orin 控制周期
+   50 Hz 高于此，控制线程读最新值缓存即可，无需插值。
+2. **全局路线版本控制**：暂不引入显式 `route_id` + `checksum`。当前 `MAP_META`
+   已携带 scene_id + checksum，`GLOBAL_TRAJ` 本体不加版本字段。
+3. **局部轨迹截取窗口**：向后 10 m、向前 60 m，作为默认值。
+4. **预瞄时距**：固定 1.5 s，预瞄距离 = v × 1.5，clamp 到 [4, 20] m。
+5. **诊断快照**：分步实现。第一阶段只含预瞄点 + 控制几何（轻量）；最终版本
+   包含完整局部轨迹点列（`local_point_count` + 点数组），用于地图编辑器左下角
+   固定比例自车坐标视图的直接叠加对比。

@@ -609,6 +609,24 @@ private:
     }
     RCLCPP_DEBUG(get_logger(), "Mirrored Docker VEHICLE_STATE: s=%.2f x=%.2f y=%.2f v=%.2f",
                  state.s, state.x, state.y, state.v);
+
+    // Inject the Docker reference pose into Orin's control loop as POSE_CMD.
+    // Frequency follows the upstream publish_rate_hz (default 10 Hz); the
+    // gateway simply forwards every odom callback. Orin's control thread reads
+    // the latest pose at 50 Hz, so 10 Hz injection is sufficient and matches
+    // the Docker-side scheduling rhythm.
+    HilPoseCmd pose_cmd{};
+    pose_cmd.x = state.x;
+    pose_cmd.y = state.y;
+    pose_cmd.theta = state.theta;
+    pose_cmd.v = state.v;
+    pose_cmd.ts_us = state.ts_us;
+    pose_cmd.seq = seq_counter_++;
+    auto pose_hdr = make_header(MsgType::POSE_CMD, source_id_, pose_cmd.seq, state.ts_us);
+    if (!transport_->send(pose_hdr, &pose_cmd, sizeof(pose_cmd))) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                           "Failed to send POSE_CMD: %s", transport_->error_string().c_str());
+    }
   }
 
   double projectReferenceProgress(double x, double y)
