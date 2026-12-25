@@ -349,6 +349,7 @@ private:
   // ---------------------------------------------------------------------
   void initMapRequestServer(int port)
   {
+    map_request_port_ = port;
     map_req_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
     if (map_req_fd_ < 0) {
       RCLCPP_WARN(get_logger(), "MAP_REQUEST server: socket() failed: %s",
@@ -409,40 +410,62 @@ private:
       return;
     }
     // Reply directly to the requester's source address (not the default peer).
+    // Use a dedicated socket bound to 0.0.0.0:map_req_fd_'s port so the reply
+    // originates from the same port Orin expects (5501), and send via the
+    // shared sendChunked() helper to guarantee the wire layout matches what
+    // ChunkReassembler on Orin expects (HilHeader + HilChunkHeader + data).
     sockaddr_in reply{};
     reply.sin_family = AF_INET;
     reply.sin_port = sender.sin_port;
     reply.sin_addr = sender.sin_addr;
 
+    int reply_fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (reply_fd < 0) {
+      RCLCPP_WARN(get_logger(), "MAP_REQUEST reply: socket() failed: %s",
+                  strerror(errno));
+      return;
+    }
+    // Bind to the same port we listen on (map_request_port_) so Orin sees a
+    // consistent source. Ephemeral would also work but fixed port simplifies
+    // firewall / NAT debugging.
+    int reuse = 1;
+    setsockopt(reply_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    sockaddr_in bind_addr{};
+    bind_addr.sin_family = AF_INET;
+    bind_addr.sin_addr.s_addr = INADDR_ANY;
+    bind_addr.sin_port = htons(static_cast<uint16_t>(map_request_port_));
+    if (bind(reply_fd, (sockaddr*)&bind_addr, sizeof(bind_addr)) < 0) {
+      RCLCPP_WARN(get_logger(), "MAP_REQUEST reply: bind(%d) failed: %s",
+                  map_request_port_, strerror(errno));
+      close(reply_fd);
+      return;
+    }
+
     auto rhdr = make_header(MsgType::GLOBAL_TRAJ, source_id_, seq_counter_++,
                             now().nanoseconds() / 1000);
     const uint8_t* data = cached_route_payload_.data();
     size_t total = cached_route_payload_.size();
-    const size_t chunk_payload = kMaxChunkPayload;
-    size_t off = 0;
-    uint32_t idx = 0;
-    const uint32_t count = static_cast<uint32_t>((total + chunk_payload - 1) / chunk_payload);
-    while (off < total) {
-      const size_t take = std::min(chunk_payload, total - off);
-      std::vector<uint8_t> out(sizeof(HilChunkHeader) + take);
-      HilChunkHeader ch{};
-      ch.chunk_index = idx;
-      ch.chunk_count = count;
-      ch.payload_total = static_cast<uint32_t>(total);
-      ch.chunk_len = static_cast<uint32_t>(take);
-      ch.msg_type = static_cast<uint16_t>(MsgType::GLOBAL_TRAJ);
-      ch.flags = 0;
-      std::memcpy(out.data(), &ch, sizeof(ch));
-      std::memcpy(out.data() + sizeof(ch), data + off, take);
-      HilHeader chdr = rhdr;
-      auto enc = encode(chdr, out.data(), out.size());
-      sendto(map_req_fd_, enc.data(), enc.size(), 0,
-             (sockaddr*)&reply, sizeof(reply));
-      off += take;
-      ++idx;
+    bool ok = sendChunked(rhdr, data, total,
+                          [&](const HilHeader& h, const uint8_t* payload, size_t plen) {
+                            auto buffer = encode(h, payload, plen);
+                            ssize_t sent = sendto(reply_fd, buffer.data(), buffer.size(),
+                                                  0, (sockaddr*)&reply, sizeof(reply));
+                            if (sent != static_cast<ssize_t>(buffer.size())) {
+                              RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                                                   "MAP_REQUEST reply sendto() failed: %s",
+                                                   strerror(errno));
+                              return false;
+                            }
+                            return true;
+                          });
+    close(reply_fd);
+    if (!ok) {
+      RCLCPP_WARN(get_logger(), "MAP_REQUEST reply: chunked send failed");
+      return;
     }
-    RCLCPP_INFO(get_logger(), "MAP_REQUEST reply sent: %u chunks, %zu bytes",
-                count, total);
+    const size_t chunk_count = (total + kMaxChunkPayload - 1) / kMaxChunkPayload;
+    RCLCPP_INFO(get_logger(), "MAP_REQUEST reply sent: %zu chunks, %zu bytes",
+                chunk_count, total);
   }
 
   void gateCallback(const std_msgs::msg::String::SharedPtr msg)
@@ -687,6 +710,7 @@ private:
   // MAP_REQUEST server: a small UDP socket on local_port+1 that replies to
   // hil_orin's map requests with the cached GLOBAL_TRAJ.
   int map_req_fd_ = -1;
+  int map_request_port_ = 5501;
   rclcpp::TimerBase::SharedPtr timer_map_req_;
 
   rclcpp::Subscription<autoware_planning_msgs::msg::Trajectory>::SharedPtr sub_trajectory_;

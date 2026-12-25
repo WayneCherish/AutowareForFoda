@@ -129,7 +129,7 @@ static_assert(sizeof(HilChunkHeader) == 24, "HilChunkHeader must be 24 bytes");
 // Maximum payload bytes we put into a single datagram, leaving room for the
 // HilHeader (24) + HilChunkHeader (24). UDP safe limit is 65507; we stay well
 // under to avoid fragmentation on typical MTU-1500 links.
-constexpr uint32_t kMaxChunkPayload = 1400 * 20;  // ~28 KiB, fits 12 chunks/datagram safely
+constexpr uint32_t kMaxChunkPayload = 1200;  // 1200 bytes avoids IP fragmentation on WiFi/Ethernet
 
 // Helper: does a payload of `len` bytes require chunking?
 inline bool payloadNeedsChunking(size_t len) {
