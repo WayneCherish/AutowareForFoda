@@ -62,6 +62,11 @@ public:
     // Parameters
     std::string target_ip = declare_parameter<std::string>("target_ip", "172.16.21.112");
     int target_port = declare_parameter<int>("target_port", 5500);
+    // Pose injection must target the lower computer's UDP receive socket.
+    // Keep it separate from map_request_port (default 5501), which is only a
+    // request/reply control-plane socket and is not the Orin control loop input.
+    std::string pose_target_ip = declare_parameter<std::string>("pose_target_ip", target_ip);
+    int pose_target_port = declare_parameter<int>("pose_target_port", target_port);
     int source_id = declare_parameter<int>("source_id", 1);
     // Local bind port. Default 0 = ephemeral (kernel picks a free port). The
     // gateway is primarily a sender; it does not need a fixed local port, and
@@ -95,9 +100,26 @@ public:
     source_id_ = static_cast<uint16_t>(source_id);
     seq_counter_ = 0;
 
+    pose_sock_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
+    if (pose_sock_fd_ < 0) {
+      RCLCPP_ERROR(get_logger(), "POSE_CMD socket() failed: %s", strerror(errno));
+    } else {
+      pose_target_addr_.sin_family = AF_INET;
+      pose_target_addr_.sin_port = htons(static_cast<uint16_t>(pose_target_port));
+      if (inet_pton(AF_INET, pose_target_ip.c_str(), &pose_target_addr_.sin_addr) != 1) {
+        RCLCPP_ERROR(get_logger(), "Invalid pose_target_ip '%s'", pose_target_ip.c_str());
+        close(pose_sock_fd_);
+        pose_sock_fd_ = -1;
+      }
+    }
+
     RCLCPP_INFO(get_logger(), "HiL Gateway starting...");
     RCLCPP_INFO(get_logger(), "Target: %s:%d, Source ID: %d",
                 target_ip.c_str(), target_port, source_id);
+    if (pose_sock_fd_ >= 0) {
+      RCLCPP_INFO(get_logger(), "POSE_CMD target: %s:%d",
+                  pose_target_ip.c_str(), pose_target_port);
+    }
     mirror_enabled_ = !mirror_ip.empty();
     if (mirror_enabled_) {
       mirror_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
@@ -178,6 +200,10 @@ public:
     if (mirror_fd_ >= 0) {
       close(mirror_fd_);
       mirror_fd_ = -1;
+    }
+    if (pose_sock_fd_ >= 0) {
+      close(pose_sock_fd_);
+      pose_sock_fd_ = -1;
     }
     if (map_req_fd_ >= 0) {
       close(map_req_fd_);
@@ -646,9 +672,19 @@ private:
     pose_cmd.ts_us = state.ts_us;
     pose_cmd.seq = seq_counter_++;
     auto pose_hdr = make_header(MsgType::POSE_CMD, source_id_, pose_cmd.seq, state.ts_us);
-    if (!transport_->send(pose_hdr, &pose_cmd, sizeof(pose_cmd))) {
+    bool pose_sent = false;
+    if (pose_sock_fd_ >= 0) {
+      auto pose_buf = encode(pose_hdr, &pose_cmd, sizeof(pose_cmd));
+      const ssize_t sent = sendto(pose_sock_fd_, pose_buf.data(), pose_buf.size(), 0,
+                                  (sockaddr*)&pose_target_addr_, sizeof(pose_target_addr_));
+      pose_sent = sent == static_cast<ssize_t>(pose_buf.size());
+      if (!pose_sent) {
+        last_error_ = "sendto() failed: " + std::string(strerror(errno));
+      }
+    }
+    if (!pose_sent) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                           "Failed to send POSE_CMD: %s", transport_->error_string().c_str());
+                           "Failed to send POSE_CMD: %s", last_error_.c_str());
     }
   }
 
@@ -696,6 +732,9 @@ private:
   bool mirror_enabled_ = false;
   int mirror_fd_ = -1;
   sockaddr_in mirror_addr_{};
+  int pose_sock_fd_ = -1;
+  sockaddr_in pose_target_addr_{};
+  std::string last_error_;
 
   // Cached global trajectory payload (serialized HilGlobalTraj + points) so we
   // can re-broadcast on a timer and answer MAP_REQUEST without re-parsing ROS.

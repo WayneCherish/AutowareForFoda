@@ -18,6 +18,8 @@
   <arg name="enable_hil" default="false" description="launch hil_gateway for UDP bridge to Orin"/>
   <arg name="hil_target_ip" default="172.16.21.112" description="Orin IP for HiL UDP bridge"/>
   <arg name="hil_target_port" default="5500" description="Orin UDP port for HiL bridge"/>
+  <arg name="hil_pose_target_ip" default="" description="Orin IP for POSE_CMD injection (empty = same as hil_target_ip)"/>
+  <arg name="hil_pose_target_port" default="5500" description="Orin UDP port for POSE_CMD"/>
   <arg name="hil_mirror_ip" default="" description="Optional comparison mirror endpoint IP (empty = disabled). E.g. 127.0.0.1 when the hub runs on the same host as the container."/>
   <arg name="hil_mirror_port" default="5502" description="Comparison mirror UDP port (hil_compare_hub listens here)"/>
 
@@ -45,5 +47,7 @@
     <param name="enable_map_request_server" value="true"/>
     <param name="mirror_ip" value="$(var hil_mirror_ip)"/>
     <param name="mirror_port" value="$(var hil_mirror_port)"/>
+    <param name="pose_target_ip" value="$(var hil_pose_target_ip)"/>
+    <param name="pose_target_port" value="$(var hil_pose_target_port)"/>
   </node>
 </launch>

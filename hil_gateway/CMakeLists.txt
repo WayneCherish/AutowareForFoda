@@ -19,6 +19,7 @@ include_directories(
 )
 
 add_executable(hil_gateway_node src/hil_gateway_node.cpp)
+add_executable(hil_compare_hub tools/hil_compare_hub.cpp)
 ament_target_dependencies(hil_gateway_node
   rclcpp
   nav_msgs
@@ -31,8 +32,12 @@ ament_target_dependencies(hil_gateway_node
 target_link_libraries(hil_gateway_node
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../build/hil_transport/libhil_transport.a
 )
+target_link_libraries(hil_compare_hub
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../build/hil_transport/libhil_transport.a
+)
 
 install(TARGETS hil_gateway_node
+  hil_compare_hub
   DESTINATION lib/${PROJECT_NAME}
 )
 

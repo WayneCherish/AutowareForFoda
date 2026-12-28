@@ -58,6 +58,50 @@ static int64_t nowUs() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+static double projectOntoRoute(const std::vector<Waypoint>& wps,
+                               double x, double y,
+                               double& out_s, uint32_t& out_index) {
+    out_s = -1.0;
+    out_index = 0;
+    if (wps.size() < 2) return 0.0;
+
+    double best_dist2 = 1e18;
+    double cum_s = 0.0;
+    double prev_s = 0.0;
+    for (size_t i = 0; i + 1 < wps.size(); ++i) {
+        const double ax = wps[i].x;
+        const double ay = wps[i].y;
+        const double bx = wps[i + 1].x;
+        const double by = wps[i + 1].y;
+        const double dx = bx - ax;
+        const double dy = by - ay;
+        const double seg_len2 = dx * dx + dy * dy;
+        double t = 0.0;
+        if (seg_len2 > 1e-12) {
+            t = ((x - ax) * dx + (y - ay) * dy) / seg_len2;
+            if (t < 0.0) t = 0.0;
+            if (t > 1.0) t = 1.0;
+        }
+        const double cx = ax + t * dx;
+        const double cy = ay + t * dy;
+        const double ex = x - cx;
+        const double ey = y - cy;
+        const double dist2 = ex * ex + ey * ey;
+        if (dist2 < best_dist2) {
+            best_dist2 = dist2;
+            const double seg_len = std::sqrt(seg_len2);
+            out_s = cum_s + t * seg_len;
+            out_index = static_cast<uint32_t>(i);
+        }
+        prev_s = cum_s;
+        cum_s += std::sqrt(seg_len2);
+    }
+    if (wps.size() > 1 && out_s >= 0.0) {
+        (void)prev_s;
+    }
+    return std::sqrt(best_dist2);
+}
+
 // ---------------------------------------------------------------------------
 // Mirror sink (same pattern as hil_orin)
 // ---------------------------------------------------------------------------
@@ -160,6 +204,7 @@ int main(int argc, char** argv) {
     double preview_time_s = 1.5;
     double window_back_m = 10.0;
     double window_fwd_m = 60.0;
+    double max_steer_deg = 35.0;
 
     if (argc > 1) peer_ip = argv[1];
     if (argc > 2) peer_port = static_cast<uint16_t>(std::stoi(argv[2]));
@@ -167,6 +212,12 @@ int main(int argc, char** argv) {
     if (argc > 4) mirror_ip = argv[4];
     if (argc > 5) mirror_port = static_cast<uint16_t>(std::stoi(argv[5]));
     if (argc > 6) control_freq_hz = std::stod(argv[6]);
+    if (argc > 7) wheelbase = std::stod(argv[7]);
+    if (argc > 8) max_steer = std::stod(argv[8]);
+    if (argc > 9) preview_time_s = std::stod(argv[9]);
+    if (argc > 10) window_back_m = std::stod(argv[10]);
+    if (argc > 11) window_fwd_m = std::stod(argv[11]);
+    if (argc > 12) max_steer_deg = std::stod(argv[12]);
 
     std::cout << "=== orin8g_in_loop: HiL lower-computer (no vehicle model) ===" << std::endl;
     std::cout << "Peer: " << peer_ip << ":" << peer_port << std::endl;
@@ -201,7 +252,7 @@ int main(int argc, char** argv) {
     PathPlanner path_planner;
     PathPlannerConfig planner_cfg;
     planner_cfg.wheelbase = wheelbase;
-    planner_cfg.max_steer = max_steer;
+    planner_cfg.max_steer = max_steer_deg * M_PI / 180.0;
     planner_cfg.preview_time_s = preview_time_s;
 
     // Shared state for control thread
@@ -457,6 +508,28 @@ int main(int argc, char** argv) {
             std::cout << "[CTRL] pose=(" << pose.x << "," << pose.y << ") v=" << pose.v
                       << " steer=" << ct.steer_angle << " v_target=" << ct.v_target
                       << " gate_hold=" << ct.gate_hold << std::endl;
+        }
+
+        // Mirror the lower computer's current state for map-editor comparison.
+        // This is deliberately not fed back into the control loop; it only lets
+        // the NUC compare Docker reference state and Orin decision state.
+        {
+            HilVehicleState vs{};
+            vs.x = pose.x;
+            vs.y = pose.y;
+            vs.theta = pose.theta;
+            vs.v = pose.v;
+            vs.delta = ct.steer_angle;
+            vs.gear = cmd.gear;
+            vs.beta = 0.0;
+            vs.ts_us = now;
+            vs.s = lp.projected_s;
+            vs.waypoint_index = lp.projected_idx;
+            vs.flags = (lp.valid && lp.projected_s >= 0.0) ? 1u : 0u;
+
+            HilHeader vs_hdr = make_header(MsgType::VEHICLE_STATE, 2, (*seq_counter)++, vs.ts_us);
+            transport.send(vs_hdr, &vs, sizeof(vs));
+            mirror.send(vs_hdr, &vs, sizeof(vs));
         }
     });
 
