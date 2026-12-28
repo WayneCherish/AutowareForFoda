@@ -89,6 +89,7 @@ public:
     // competing for Orin's 5500 control socket.
     std::string mirror_ip = declare_parameter<std::string>("mirror_ip", "");
     int mirror_port = declare_parameter<int>("mirror_port", 5502);
+    double state_mirror_hz = declare_parameter<double>("state_mirror_hz", 0.0);
 
     // Initialize UDP transport using TransportConfig
     TransportConfig config;
@@ -121,6 +122,9 @@ public:
                   pose_target_ip.c_str(), pose_target_port);
     }
     mirror_enabled_ = !mirror_ip.empty();
+    state_mirror_period_us_ = state_mirror_hz > 0.0
+        ? static_cast<int64_t>(1000000.0 / state_mirror_hz)
+        : 0;
     if (mirror_enabled_) {
       mirror_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
       if (mirror_fd_ < 0) {
@@ -175,6 +179,10 @@ public:
       std::bind(&HilGatewayNode::statusCallback, this, std::placeholders::_1));
 
     RCLCPP_INFO(get_logger(), "Subscribed to ROS2 topics");
+    if (state_mirror_period_us_ > 0) {
+      RCLCPP_INFO(get_logger(), "Docker reference state mirror limited to %.1f Hz",
+                  state_mirror_hz);
+    }
 
     // Periodic re-broadcast of the cached global trajectory so late-joining
     // UDP receivers can seed their trajectory store. Only armed once the first
@@ -627,6 +635,14 @@ private:
 
   void odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
   {
+    const int64_t now_us = now().nanoseconds() / 1000;
+    if (state_mirror_period_us_ > 0 &&
+        last_reference_mirror_us_ != 0 &&
+        now_us - last_reference_mirror_us_ < state_mirror_period_us_) {
+      return;
+    }
+    last_reference_mirror_us_ = now_us;
+
     // This is the Docker reference vehicle state. It is deliberately sent only
     // to the comparison mirror, never back into Orin's control socket: Orin is
     // the state producer and must not consume its own reference stream.
@@ -732,6 +748,8 @@ private:
   bool mirror_enabled_ = false;
   int mirror_fd_ = -1;
   sockaddr_in mirror_addr_{};
+  int64_t state_mirror_period_us_ = 0;
+  int64_t last_reference_mirror_us_ = 0;
   int pose_sock_fd_ = -1;
   sockaddr_in pose_target_addr_{};
   std::string last_error_;

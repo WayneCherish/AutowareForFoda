@@ -22,6 +22,7 @@
   <arg name="hil_pose_target_port" default="5500" description="Orin UDP port for POSE_CMD"/>
   <arg name="hil_mirror_ip" default="" description="Optional comparison mirror endpoint IP (empty = disabled). E.g. 127.0.0.1 when the hub runs on the same host as the container."/>
   <arg name="hil_mirror_port" default="5502" description="Comparison mirror UDP port (hil_compare_hub listens here)"/>
+  <arg name="hil_state_mirror_hz" default="0.0" description="Optional Docker reference state mirror rate; 0 follows source Odometry rate"/>
 
   <include file="$(find-pkg-share rtk_demos)/launch/rtk_simulation.launch.xml">
     <arg name="map_path" value="$(var map_path)"/>
@@ -47,6 +48,7 @@
     <param name="enable_map_request_server" value="true"/>
     <param name="mirror_ip" value="$(var hil_mirror_ip)"/>
     <param name="mirror_port" value="$(var hil_mirror_port)"/>
+    <param name="state_mirror_hz" value="$(var hil_state_mirror_hz)"/>
     <param name="pose_target_ip" value="$(var hil_pose_target_ip)"/>
     <param name="pose_target_port" value="$(var hil_pose_target_port)"/>
   </node>

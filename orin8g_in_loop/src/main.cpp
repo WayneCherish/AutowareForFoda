@@ -205,6 +205,7 @@ int main(int argc, char** argv) {
     double window_back_m = 10.0;
     double window_fwd_m = 60.0;
     double max_steer_deg = 35.0;
+    double state_mirror_hz = 0.0;
 
     if (argc > 1) peer_ip = argv[1];
     if (argc > 2) peer_port = static_cast<uint16_t>(std::stoi(argv[2]));
@@ -218,11 +219,15 @@ int main(int argc, char** argv) {
     if (argc > 10) window_back_m = std::stod(argv[10]);
     if (argc > 11) window_fwd_m = std::stod(argv[11]);
     if (argc > 12) max_steer_deg = std::stod(argv[12]);
+    if (argc > 13) state_mirror_hz = std::stod(argv[13]);
 
     std::cout << "=== orin8g_in_loop: HiL lower-computer (no vehicle model) ===" << std::endl;
     std::cout << "Peer: " << peer_ip << ":" << peer_port << std::endl;
     std::cout << "Local port: " << local_port << std::endl;
     std::cout << "Control freq: " << control_freq_hz << " Hz" << std::endl;
+    std::cout << "State mirror: "
+              << (state_mirror_hz > 0.0 ? std::to_string(state_mirror_hz) + " Hz" : "control rate")
+              << std::endl;
     if (!mirror_ip.empty()) {
         std::cout << "Mirror: " << mirror_ip << ":" << mirror_port << std::endl;
     }
@@ -260,6 +265,7 @@ int main(int argc, char** argv) {
     auto map_ready = std::make_shared<std::atomic<bool>>(false);
     auto pose_ready = std::make_shared<std::atomic<bool>>(false);
     auto last_diag_send = std::make_shared<std::atomic<int64_t>>(0);
+    auto last_state_mirror_us = std::make_shared<std::atomic<int64_t>>(0);
     auto seq_counter = std::make_shared<std::atomic<uint32_t>>(0);
 
     // -----------------------------------------------------------------------
@@ -513,7 +519,12 @@ int main(int argc, char** argv) {
         // Mirror the lower computer's current state for map-editor comparison.
         // This is deliberately not fed back into the control loop; it only lets
         // the NUC compare Docker reference state and Orin decision state.
-        {
+        const int64_t state_period_us = state_mirror_hz > 0.0
+            ? static_cast<int64_t>(1000000.0 / state_mirror_hz)
+            : 0;
+        if (state_period_us == 0 ||
+            now - last_state_mirror_us->load() >= state_period_us) {
+            last_state_mirror_us->store(now);
             HilVehicleState vs{};
             vs.x = pose.x;
             vs.y = pose.y;

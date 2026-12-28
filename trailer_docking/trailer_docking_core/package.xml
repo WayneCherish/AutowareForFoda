@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>trailer_docking_core</name>
+  <version>0.1.0</version>
+  <description>
+    拖挂倒车挂接核心算法库（纯 C++，无 ROS 依赖）。
+    感知（拖钩检测+关键点+PnP）、规划（几何倒车）、控制（低速跟踪）、状态机（FAR/NEAR/ALIGNED/COUPLED）。
+    可独立编译进嵌入式控制器（Orin / 域控 / MCU 网关），ROS 节点只做数据搬运。
+  </description>
+  <maintainer email="liuwei36@outlook.com">wayne</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>eigen</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
