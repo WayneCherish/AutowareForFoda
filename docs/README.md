@@ -9,6 +9,7 @@
 | `hil_cross_platform_plan.md` | HiL 跨平台方案设计 |
 | `local_rtk_node_diagram.html` | RTK 节点关系图（交互式） |
 | `hil_network_setup_journey.md` | HiL 网络搭建过程记录 |
+| `HIL_CURRENT_TOOLS.md` | HiL 当前工具入口与旧资料说明 |
 
 ## 开发计划
 
@@ -62,6 +63,7 @@
 | `hil_phase4.4_completion.md` | HiL Phase 4.4 完成报告 |
 | `hil_phase4_status.md` | HiL Phase 4 状态报告 |
 | `hil_speed_steering_fix_verification.md` | 转向/速度修复验证 |
+| `legacy_home/` | host 家目录早期 HiL 临时调试资料归档 |
 
 ## 素材
 
