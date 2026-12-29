@@ -45,6 +45,8 @@ MAP_EDITOR_STEADY_TIMEOUT="${MAP_EDITOR_STEADY_TIMEOUT:-8}"
 HIL_MODE="${HIL_MODE:-autonomous}"  # "autonomous" or "injected"
 ORIN_START_LOG="${ORIN_START_LOG:-/tmp/hil_orin_start.log}"
 ORIN_START_TIMEOUT="${ORIN_START_TIMEOUT:-8}"
+DOCKER_RVIZ_TIMEOUT="${DOCKER_RVIZ_TIMEOUT:-90}"   # max seconds to wait for RViz to appear
+DOCKER_RVIZ_SETTLE="${DOCKER_RVIZ_SETTLE:-5}"      # extra settle time after RViz detected
 # When empty, the binary reads these from ORIN_VEHICLE_CONFIG (the shared
 # vehicle_params.conf). Set them here only to override at startup.
 ORIN_WHEELBASE="${ORIN_WHEELBASE:-}"
@@ -398,6 +400,24 @@ fi
 
 echo "Cleanup complete."
 
+# --- X11 / xhost setup (needed after reboot or new login session) ---
+setup_xhost() {
+  local display="${MAP_EDITOR_DISPLAY:-:0}"
+  # Check if X is accessible at all
+  if ! xdpyinfo -display "$display" >/dev/null 2>&1; then
+    echo "WARNING: cannot connect to X display $display. GUI apps (RViz, Map Editor) will not work."
+    echo "  Try: export DISPLAY=$display && xset q"
+    return 1
+  fi
+  # Allow local Docker container to connect to X server
+  xhost +local: >/dev/null 2>&1 || {
+    echo "WARNING: xhost +local: failed; container may not be able to display GUI."
+    return 1
+  }
+  echo "X11 display $display accessible; xhost +local: set."
+  return 0
+}
+
 if [[ "$CHECK_ORIN_ONLY" -eq 0 ]]; then
   [[ -f "$WAYPOINT_MAP_HOST" ]] || fail "waypoint map not found on host: $WAYPOINT_MAP_HOST"
   [[ -x "$MAP_EDITOR_BIN" ]] || fail "map editor executable not found: $MAP_EDITOR_BIN"
@@ -413,6 +433,8 @@ fi
 if [[ "$CHECK_ORIN_ONLY" -eq 0 ]]; then
   # Container was cleaned up above, now recreate it
   echo "Creating fresh container: $CONTAINER"
+  setup_xhost || echo "Continuing without xhost; RViz may not display."
+
   docker run -d --rm --name "$CONTAINER" \
     --network host \
     --entrypoint bash \
@@ -427,8 +449,8 @@ if [[ "$CHECK_ORIN_ONLY" -eq 0 ]]; then
     autoware-sim:custom \
     -lc 'sleep infinity' || fail "failed to create container $CONTAINER"
 
-  echo "Waiting 3 seconds for container to start..."
-  sleep 3
+  echo "Waiting 5 seconds for container to initialize..."
+  sleep 5
 
   docker exec "$CONTAINER" test -d /opt/ros/jazzy || fail "ROS 2 Jazzy is not available in $CONTAINER"
   docker exec "$CONTAINER" test -f "$WAYPOINT_MAP" || fail "waypoint map not found inside container: $WAYPOINT_MAP"
@@ -457,8 +479,52 @@ if [[ "$NO_LAUNCH" -eq 0 ]]; then
       hil_state_mirror_hz:=$STATE_MIRROR_HZ_PARAM
   "
   echo "Started Docker RTK/HiL launch. RViz buttons remain available after startup."
-  echo "Waiting 5 seconds for hil_gateway to initialize..."
-  sleep 5
+
+  # Wait for hil_gateway process to appear inside the container.
+  echo "Waiting for hil_gateway to initialize (up to 30s)..."
+  deadline_gw=$((SECONDS + 30))
+  gw_found=0
+  while (( SECONDS < deadline_gw )); do
+    if docker exec "$CONTAINER" bash -lc \
+        "pgrep -f hil_gateway_node" >/dev/null 2>&1; then
+      gw_found=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$gw_found" -eq 0 ]]; then
+    echo "WARNING: hil_gateway not detected after 30s. Check Docker logs."
+  else
+    echo "hil_gateway detected."
+  fi
+
+  # Wait for RViz to appear inside the container (can take 60-90s after launch).
+  echo "Waiting for RViz to appear (up to ${DOCKER_RVIZ_TIMEOUT}s)..."
+  deadline_rviz=$((SECONDS + DOCKER_RVIZ_TIMEOUT))
+  rviz_found=0
+  rviz_log_shown=0
+  while (( SECONDS < deadline_rviz )); do
+    if docker exec "$CONTAINER" bash -lc \
+        "pgrep -f 'rviz2.*rtk_simulation' || pgrep -x rviz2" >/dev/null 2>&1; then
+      rviz_found=1
+      break
+    fi
+    # Show a progress hint every 15 seconds
+    if (( SECONDS % 15 == 0 && SECONDS > 0 && rviz_log_shown == 0 )); then
+      echo "  ... still waiting for RViz (${SECONDS}s elapsed)..."
+      rviz_log_shown=1
+    fi
+    sleep 1
+  done
+  if [[ "$rviz_found" -eq 0 ]]; then
+    echo "WARNING: RViz not detected after ${DOCKER_RVIZ_TIMEOUT}s."
+    echo "  Check: docker exec $CONTAINER bash -lc 'ps aux | grep rviz'"
+    echo "  Check X: docker exec $CONTAINER bash -lc 'DISPLAY=:0 xdpyinfo | head -3'"
+  else
+    echo "RViz process detected. Waiting ${DOCKER_RVIZ_SETTLE}s for map/panel load..."
+    sleep "$DOCKER_RVIZ_SETTLE"
+    echo "RViz ready."
+  fi
 
   echo
   echo "=== 2/3 Map Editor (map_port=$MAP_REQUEST_PORT, compare_port=$COMPARE_PORT) ==="
