@@ -11,9 +11,9 @@
 │  │  │  ROS2 节点 (rtk_waypoint_follower, hil_gateway)     │    │  │
 │  │  │  - 加载地图、规划全局轨迹                           │    │  │
 │  │  │  - 发布 Odometry 到 hil_gateway                    │    │  │
-│  │  │  - 监听 MAP_REQUEST (UDP 5501)                     │    │  │
+│  │  │  - 监听 MAP_REQUEST (UDP 5601)                     │    │  │
 │  │  │  - 发送 GLOBAL_TRAJ/POSE_CMD 到 Orin              │    │  │
-│  │  │  - 镜像 VEHICLE_STATE 到 Map Editor (5503)        │    │  │
+│  │  │  - 镜像 VEHICLE_STATE 到 Map Editor (5603)        │    │  │
 │  │  └─────────────────────────────────────────────────────┘    │  │
 │  └──────────────────────────────────────────────────────────────┘  │
 │                              │                                       │
@@ -21,7 +21,7 @@
 │                              ↓                                       │
 │  ┌──────────────────────────────────────────────────────────────┐  │
 │  │  Map Editor (gps_map_editor)                                 │  │
-│  │  - 监听 UDP 5503 接收 Docker + Orin 状态                    │  │
+│  │  - 监听 UDP 5603 接收 Docker + Orin 状态                    │  │
 │  │  - 实时绘制轨迹对比图                                       │  │
 │  │  - 计算横向偏差、航向偏差                                   │  │
 │  └──────────────────────────────────────────────────────────────┘  │
@@ -41,11 +41,11 @@
 │                    Orin Nano 8G (192.168.100.2)                     │
 │  ┌──────────────────────────────────────────────────────────────┐  │
 │  │  hil_main_new (纯 C++，无 ROS)                               │  │
-│  │  - 接收 GLOBAL_TRAJ (UDP 5500)                               │  │
-│  │  - 接收 POSE_CMD (UDP 5500)                                  │  │
+│  │  - 接收 GLOBAL_TRAJ (UDP 5600)                               │  │
+│  │  - 接收 POSE_CMD (UDP 5600)                                  │  │
 │  │  - 轨迹跟踪控制 (50 Hz 默认)                                 │  │
-│  │  - 发送 VEHICLE_STATE 到 Map Editor (5503)                   │  │
-│  │  - 发送 DIAG_SNAPSHOT 到 Map Editor (5503)                   │  │
+│  │  - 发送 VEHICLE_STATE 到 Map Editor (5603)                   │  │
+│  │  - 发送 DIAG_SNAPSHOT 到 Map Editor (5603)                   │  │
 │  └──────────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -54,9 +54,9 @@
 
 | 端口 | 监听方 | 发送方 | 用途 |
 |------|--------|--------|------|
-| 5500 | Orin `hil_main_new` | Docker `hil_gateway` | GLOBAL_TRAJ, POSE_CMD, CONTROL_CMD |
-| 5501 | Docker `hil_gateway` | Orin `hil_main_new` | MAP_REQUEST (Orin 启动时请求地图) |
-| 5503 | NUC Map Editor | Docker + Orin | VEHICLE_STATE 对比镜像，MCAP 录制 |
+| 5600 | Orin `hil_main_new` | Docker `hil_gateway` | GLOBAL_TRAJ, POSE_CMD, CONTROL_CMD |
+| 5601 | Docker `hil_gateway` | Orin `hil_main_new` | MAP_REQUEST (Orin 启动时请求地图) |
+| 5603 | NUC Map Editor | Docker + Orin | VEHICLE_STATE 对比镜像，MCAP 录制 |
 
 ## 静态架构
 
@@ -70,7 +70,7 @@
   - 从 `/rtk_nav/full_route` 提取轨迹，分块发送 `GLOBAL_TRAJ`
   - 从 `/planning/trajectory` 提取局部规划，发送 `LOCAL_PLAN`
   - 监听 `MAP_REQUEST`，缓存地图并在启动后周期性重播 `GLOBAL_TRAJ`
-  - 镜像 `VEHICLE_STATE` 到 Map Editor (5503) 用于对比
+  - 镜像 `VEHICLE_STATE` 到 Map Editor (5603) 用于对比
 
 **数据源：**
 - `/current_pose`：车辆位姿 (来自仿真或真实定位)
@@ -78,8 +78,8 @@
 - `/planning/trajectory`：局部规划 (短期轨迹)
 
 **数据发布：**
-- UDP 5500 → Orin：`GLOBAL_TRAJ`, `LOCAL_PLAN`, `POSE_CMD`
-- UDP 5503 → Map Editor：`VEHICLE_STATE` (Docker 参考状态)
+- UDP 5600 → Orin：`GLOBAL_TRAJ`, `LOCAL_PLAN`, `POSE_CMD`
+- UDP 5603 → Map Editor：`VEHICLE_STATE` (Docker 参考状态)
 
 ### Orin 侧 (纯 C++)
 
@@ -94,7 +94,7 @@
 - `POSE_CMD` (type=12)：Docker 注入的车辆位姿 (开环模式)
 
 **数据发送：**
-- UDP 5503 → Map Editor：
+- UDP 5603 → Map Editor：
   - `VEHICLE_STATE` (type=5)：Orin 计算的车辆状态 (位置、速度、转向角)
   - `DIAG_SNAPSHOT` (type=13)：控制周期统计、地图状态、错误码
   - `CONTROL_CMD` (type=6)：控制指令 (可选)
@@ -102,7 +102,7 @@
 ### Map Editor 侧 (Qt GUI)
 
 **核心功能：**
-- `UdpReceiver`：监听 5503 端口，解析 `VEHICLE_STATE` (source_id=1 Docker, source_id=2 Orin)
+- `UdpReceiver`：监听 5603 端口，解析 `VEHICLE_STATE` (source_id=1 Docker, source_id=2 Orin)
 - `HilCompareView`：双轨迹实时绘制
   - 红色虚线：Docker 参考轨迹
   - 蓝色实线：Orin 计算轨迹
@@ -110,7 +110,7 @@
 - `HilCompareStats`：实时计算均方根偏差、最大偏差、航向偏差
 
 **数据消费：**
-- UDP 5503 ← Docker + Orin：`VEHICLE_STATE`
+- UDP 5603 ← Docker + Orin：`VEHICLE_STATE`
 
 ## 动态数据流
 
@@ -121,23 +121,23 @@
    ↓
    rtk_waypoint_follower 加载 HDMap，发布全局轨迹
    hil_gateway 订阅 /current_pose, /rtk_nav/full_route
-   hil_gateway 启动 UDP 服务器监听 5501 (MAP_REQUEST)
+   hil_gateway 启动 UDP 服务器监听 5601 (MAP_REQUEST)
    ↓
 2. Map Editor 启动 (build_hil/gps_map_editor)
    ↓
-   绑定 UDP 5503 接收端口
+   绑定 UDP 5603 接收端口
    显示空白画布，等待数据
    ↓
 3. Orin 启动 hil_main_new
    ↓
-   发送 MAP_REQUEST 到 Docker:5501
+   发送 MAP_REQUEST 到 Docker:5601
    Docker 缓存地图，回复 GLOBAL_TRAJ (分块)
    Orin 重建轨迹，进入 WAIT_POSE 状态
    ↓
 4. 用户在 RViz 点击 "Start Navigation"
    ↓
    Docker 仿真器开始发布 /current_pose
-   hil_gateway 开始发送 POSE_CMD 到 Orin:5500
+   hil_gateway 开始发送 POSE_CMD 到 Orin:5600
    Orin 收到位姿，进入 ACTIVE 状态
    ↓
 5. Orin 进入稳态控制循环
@@ -147,13 +147,13 @@
    - 从全局轨迹提取局部窗口 [s-10, s+60]
    - 计算预瞄点，规划速度、曲率
    - 更新车辆状态 (积分运动学模型)
-   - 发送 VEHICLE_STATE + DIAG_SNAPSHOT 到 Map Editor:5503
+   - 发送 VEHICLE_STATE + DIAG_SNAPSHOT 到 Map Editor:5603
    ↓
 6. Docker 镜像状态
    ↓
    hil_gateway 从 /current_pose 提取状态
    打包 VEHICLE_STATE (source_id=1)
-   发送到 Map Editor:5503
+   发送到 Map Editor:5603
    ↓
 7. Map Editor 绘制对比
    ↓
@@ -163,8 +163,8 @@
    ↓
 8. MCAP 录制 (可选)
    ↓
-   用户手动运行 mcap_recorder.py 5503 /tmp/output.mcap
-   监听 5503 端口，录制所有经过的 UDP 包
+   用户手动运行 mcap_recorder.py 5603 /tmp/output.mcap
+   监听 5603 端口，录制所有经过的 UDP 包
    生成 MCAP 文件，供 Foxglove 离线分析
 ```
 
@@ -174,7 +174,7 @@
 
 ```
 接收:
-  UDP 5500 ← POSE_CMD (Docker 仿真位姿)
+  UDP 5600 ← POSE_CMD (Docker 仿真位姿)
   
 处理:
   1. 更新车辆位姿 (x, y, theta, v)
@@ -186,8 +186,8 @@
   7. 积分运动学：更新 x, y, theta, v
   
 发送:
-  UDP 5503 → VEHICLE_STATE (source_id=2)
-  UDP 5503 → DIAG_SNAPSHOT (每 200 ms)
+  UDP 5603 → VEHICLE_STATE (source_id=2)
+  UDP 5603 → DIAG_SNAPSHOT (每 200 ms)
 ```
 
 **状态镜像 (Docker, 跟随 Odometry 频率)：**
@@ -202,14 +202,14 @@
   3. 提取转向角 (δ，如果有)
   
 发送:
-  UDP 5503 → VEHICLE_STATE (source_id=1)
+  UDP 5603 → VEHICLE_STATE (source_id=1)
 ```
 
 **对比绘制 (Map Editor, 实时)：**
 
 ```
 接收:
-  UDP 5503 ← VEHICLE_STATE (Docker + Orin)
+  UDP 5603 ← VEHICLE_STATE (Docker + Orin)
   
 处理:
   1. 按 source_id 分离 Docker / Orin 样本
@@ -355,11 +355,11 @@ STATE_MIRROR_HZ=20 ./tools/hil_start_all.sh
 1. 在 RViz 中点击 "Start Navigation"
 2. 在 Orin SSH 窗口启动：
    ```bash
-   /home/jetson/hil_main_new 192.168.100.1 5500 5500 192.168.100.1 5503 50.0 35.0 50.0
+   /home/jetson/hil_main_new 192.168.100.1 5600 5600 192.168.100.1 5603 50.0 35.0 50.0
    ```
 3. 录制 MCAP：
    ```bash
-   python3 hil_gateway/tools/mcap_recorder.py 5503 /tmp/hil_compare.mcap --stats-seconds 10
+   python3 hil_gateway/tools/mcap_recorder.py 5603 /tmp/hil_compare.mcap --stats-seconds 10
    ```
 
 ## 常见问题
@@ -367,7 +367,7 @@ STATE_MIRROR_HZ=20 ./tools/hil_start_all.sh
 **Q: 为什么 Map Editor 看不到轨迹？**
 A: 检查：
 1. Docker `hil_gateway` 是否在运行 (`docker exec autoware_sim ps aux | grep hil_gateway`)
-2. Map Editor 是否启动 (`ss -ulpn | grep 5503`)
+2. Map Editor 是否启动 (`ss -ulpn | grep 5603`)
 3. 用户在 RViz 是否点击了 "Start Navigation"
 
 **Q: 为什么只有 Docker 轨迹，没有 Orin 轨迹？**
