@@ -1,0 +1,8 @@
+=== hil_compare_hub (synchronized by arc-length s) ===
+Listening on 0.0.0.0:5502
+Threshold: 0.1 m lateral
+[STATE] docker=1 orin=0 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=51 orin=0 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=101 orin=0 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=151 orin=0 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=201 orin=0 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000

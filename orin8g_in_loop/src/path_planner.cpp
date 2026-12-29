@@ -22,13 +22,13 @@ ControlTarget PathPlanner::plan(
 
     std::lock_guard<std::mutex> lk(mu_);
 
-    // 1. Lookahead distance from preview time (already computed by extractor,
-    //    but we re-derive here for consistency with current speed)
-    double L = current_v * 1.5;  // default preview time
-    L = std::clamp(L, 4.0, 20.0);
+    // 1. The caller supplies the lookahead distance. Keep it authoritative so
+    // the planner and diagnostic snapshot describe the same target.
+    (void)current_v;
+    const double L = lookahead_distance;
 
-    // 2. Find lookahead point curvature (from route geometry)
-    //    Use the point at arc length = projected_s + L
+    // 2. Find lookahead point curvature (from route geometry). Use the same
+    // target arc length that produced the supplied lookahead point.
     double s_lookahead = projected_s + L;
     size_t la_idx = proj_idx;
     for (size_t i = proj_idx; i < route.size(); ++i) {
@@ -60,13 +60,14 @@ ControlTarget PathPlanner::plan(
     target.target_radius = std::fabs(kappa) > 1e-6 ? 1.0 / std::fabs(kappa) : 1e9;
 
     // 3. Steering angle from Ackermann geometry
-    double delta = steeringFromRadius(target.target_radius, 3.0);  // wheelbase=3.0
-    delta = std::clamp(delta, -0.5, 0.5);  // max_steer=0.5
+    double delta = steeringFromRadius(target.target_radius, config_.wheelbase);
+    delta = std::clamp(delta, -config_.max_steer, config_.max_steer);
     target.steer_angle = delta;
 
     // 4. Target speed: curvature limit + gate limit + cruise ceiling
-    double v_curve = std::fabs(kappa) > 1e-6 ? std::sqrt(1.0 / std::fabs(kappa)) : 1e9;
-    v_curve = std::min(v_curve, 10.0);  // hard cap
+    double v_curve = std::fabs(kappa) > 1e-6
+        ? std::sqrt(config_.a_lat_max / std::fabs(kappa)) : 1e9;
+    v_curve = std::min(v_curve, config_.max_velocity);
 
     double v_target = v_curve;
     if (cruise_enabled_ && cruise_speed_ > 0.0) {
@@ -79,7 +80,7 @@ ControlTarget PathPlanner::plan(
         if (opened_gates_.count(gate.second)) continue;
         double remaining = gate.first - projected_s;
         if (remaining > 0.0 && remaining < 60.0) {
-            double v_gate = std::sqrt(2.0 * 1.0 * remaining);  // decel=1.0
+            double v_gate = std::sqrt(2.0 * config_.gate_decel * remaining);
             if (v_gate < v_target) v_target = v_gate;
             if (remaining <= 1.0) {
                 v_target = 0.0;

@@ -11,7 +11,7 @@
 │  │  │  ROS2 节点 (rtk_waypoint_follower, hil_gateway)     │    │  │
 │  │  │  - 加载地图、规划全局轨迹                           │    │  │
 │  │  │  - 发布 Odometry 到 hil_gateway                    │    │  │
-│  │  │  - 监听 MAP_REQUEST (UDP 5601)                     │    │  │
+│  │  │  - 不直接监听 MAP_REQUEST (由 Map Editor 绑定 5601) │    │  │
 │  │  │  - 发送 GLOBAL_TRAJ/POSE_CMD 到 Orin              │    │  │
 │  │  │  - 镜像 VEHICLE_STATE 到 Map Editor (5603)        │    │  │
 │  │  └─────────────────────────────────────────────────────┘    │  │
@@ -55,7 +55,7 @@
 | 端口 | 监听方 | 发送方 | 用途 |
 |------|--------|--------|------|
 | 5600 | Orin `hil_main_new` | Docker `hil_gateway` | GLOBAL_TRAJ, POSE_CMD, CONTROL_CMD |
-| 5601 | Docker `hil_gateway` | Orin `hil_main_new` | MAP_REQUEST (Orin 启动时请求地图) |
+| 5601 | NUC Map Editor (Host) | Orin `hil_main_new` | MAP_REQUEST (Orin 启动时请求地图) |
 | 5603 | NUC Map Editor | Docker + Orin | VEHICLE_STATE 对比镜像，MCAP 录制 |
 
 ## 静态架构
@@ -121,17 +121,17 @@
    ↓
    rtk_waypoint_follower 加载 HDMap，发布全局轨迹
    hil_gateway 订阅 /current_pose, /rtk_nav/full_route
-   hil_gateway 启动 UDP 服务器监听 5601 (MAP_REQUEST)
+   hil_gateway 不直接监听 5601；5601 由 Map Editor (Host) 绑定
    ↓
 2. Map Editor 启动 (build_hil/gps_map_editor)
    ↓
-   绑定 UDP 5603 接收端口
+   绑定 UDP 5601 (MAP_REQUEST 服务器) 和 UDP 5603 (对比镜像接收)
    显示空白画布，等待数据
    ↓
 3. Orin 启动 hil_main_new
    ↓
-   发送 MAP_REQUEST 到 Docker:5601
-   Docker 缓存地图，回复 GLOBAL_TRAJ (分块)
+   发送 MAP_REQUEST 到 Map Editor:5601
+   Map Editor 回复 MAP_META + GLOBAL_TRAJ (分块)
    Orin 重建轨迹，进入 WAIT_POSE 状态
    ↓
 4. 用户在 RViz 点击 "Start Navigation"

@@ -82,7 +82,10 @@ public:
     // (default 5601). We listen here explicitly rather than deriving from
     // local_port (which is 0=ephemeral for the sender socket).
     int map_request_port = declare_parameter<int>("map_request_port", 5601);
-    bool enable_map_request_server = declare_parameter<bool>("enable_map_request_server", true);
+    // Map Editor owns MAP_REQUEST in the integrated HiL topology. Keep the
+    // server opt-in so an older launch file cannot accidentally make Docker
+    // and the editor answer the same UDP request on port 5601.
+    bool enable_map_request_server = declare_parameter<bool>("enable_map_request_server", false);
     // Optional passive comparison tap. When enabled, each outbound control or
     // cached-route datagram is also sent to this independent UDP endpoint. This
     // lets hil_compare_hub receive the Docker reference and Orin results without

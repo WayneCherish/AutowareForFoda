@@ -80,6 +80,13 @@ def main():
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # SO_REUSEPORT lets the recorder coexist with Map Editor on the same UDP port.
+    # The kernel load-balances incoming datagrams across all SO_REUSEPORT sockets,
+    # so both processes receive a share of the traffic.
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    except (AttributeError, OSError):
+        pass  # SO_REUSEPORT not available on this platform; recorder must use a different port
     sock.bind(('0.0.0.0', args.port))
     sock.settimeout(1.0)
     print(f"[mcap_recorder] listening on 0.0.0.0:{args.port}", file=sys.stderr)

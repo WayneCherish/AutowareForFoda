@@ -1,0 +1,35 @@
+=== HiL Full E2E Test ===
+[MAP] 1236 pts, scene=demo_waypoints_debug_match1212
+[LISTEN] :5500 (DIAG), :5501 (MAP_REQ)
+
+[1/4] Waiting MAP_REQUEST (30s)...
+  OK MAP_REQ from ('172.16.21.112', 5500) seq=0
+
+[2/4] Sending GLOBAL_TRAJ (1236 pts)...
+  OK 60576B
+
+[3/4] Sending POSE_CMD (5s)...
+  OK 50 POSE_CMDs
+
+[4/4] Capturing DIAG (10s)...
+  DIAG#1: life=WAIT_MAP pts=0 v=0.00 kappa=0.00000 steer=0.0000
+  DIAG#2: life=WAIT_MAP pts=0 v=0.00 kappa=0.00000 steer=0.0000
+  DIAG#3: life=WAIT_MAP pts=0 v=0.00 kappa=0.00000 steer=0.0000
+  DIAG#4: life=ACTIVE pts=96 v=1.99 kappa=-0.25336 steer=0.5000
+  DIAG#5: life=ACTIVE pts=97 v=1.97 kappa=-0.25896 steer=0.5000
+  DIAG#6: life=ACTIVE pts=97 v=1.97 kappa=-0.25896 steer=0.5000
+  DIAG#7: life=ACTIVE pts=97 v=10.00 kappa=-0.00000 steer=0.0000
+  DIAG#8: life=ACTIVE pts=97 v=10.00 kappa=-0.00000 steer=0.0000
+  DIAG#9: life=ACTIVE pts=97 v=10.00 kappa=-0.00000 steer=0.0000
+  DIAG#10: life=ACTIVE pts=98 v=10.00 kappa=-0.00000 steer=0.0000
+  DIAG#11: life=ACTIVE pts=98 v=10.00 kappa=-0.00000 steer=0.0000
+  DIAG#12: life=ACTIVE pts=54 v=10.00 kappa=-0.00522 steer=0.0157
+  DIAG#13: life=ACTIVE pts=54 v=10.00 kappa=-0.00522 steer=0.0157
+  DIAG#14: life=ACTIVE pts=54 v=10.00 kappa=-0.00270 steer=0.0081
+  DIAG#15: life=ACTIVE pts=33 v=7.93 kappa=0.01590 steer=0.0477
+
+=== RESULT ===
+DIAG: 15, ACTIVE: 12
+[PASS] Orin ACTIVE, local_path=33pts, steer=0.0477, v=7.93
+  kappa=0.015902, R=62.89m, lookahead=4.00m
+  la=(4.27,0.07), pose=(-489.23,-354.28,-2.529)

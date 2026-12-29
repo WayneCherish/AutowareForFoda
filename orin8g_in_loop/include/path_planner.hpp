@@ -24,13 +24,17 @@ struct PathPlannerConfig {
     double max_steer{0.5};
     double a_lat_max{1.0};       // 横向加速度上限 m/s^2
     double gate_decel{1.0};      // 闸机减速度 m/s^2
-    double preview_time_s{1.5};  // 预瞄时距 s
-    double preview_min_m{4.0};
+    double max_velocity{10.0};   // 全局速度上限 m/s
+    double preview_gain{1.5};    // 预瞄距离随速度的增益 m/(m/s)
+    double preview_min_m{2.0};
     double preview_max_m{20.0};
 };
 
 class PathPlanner {
 public:
+    explicit PathPlanner(const PathPlannerConfig& config = PathPlannerConfig{})
+        : config_(config) {}
+
     void setCruiseSpeed(double v, bool enabled) {
         std::lock_guard<std::mutex> lk(mu_);
         cruise_speed_ = v;
@@ -60,6 +64,7 @@ public:
 
 private:
     mutable std::mutex mu_;
+    PathPlannerConfig config_;
     double cruise_speed_{0.0};
     bool cruise_enabled_{false};
     std::vector<std::pair<double, std::string>> gate_points_;

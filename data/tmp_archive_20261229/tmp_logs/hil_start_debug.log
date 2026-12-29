@@ -1,0 +1,138 @@
++ set -euo pipefail
++ CONTAINER=autoware_sim
++ AUTOWARE_IMAGE=autoware-sim:custom
++ LANELET_MAP=/home/aw/autoware_data/maps/sample-map-planning
++ HOST_WAYPOINT_MAP=/home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap
++ CONTAINER_WAYPOINT_MAP=/home/aw/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap
++ WAYPOINT_MAP=/home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap
++ MAP_EDITOR_BIN=/home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/build_hil/gps_map_editor
++ MAP_EDITOR_DEPS_LIB=/home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/.deps/root/usr/lib/x86_64-linux-gnu
++ ORIN_HOST=jetson@192.168.100.2
++ ORIN_SSH_CONFIG=/tmp/ssh_clean_config
++ ORIN_BINARY=/home/jetson/hil_main_new
++ ORIN_CONFIG=/home/jetson/vehicle_params.conf
++ NUC_IP=192.168.100.1
++ ORIN_IP=192.168.100.2
++ CONTROL_PORT=5600
++ MAP_REQUEST_PORT=5601
++ COMPARE_PORT=5603
++ CONTROL_FREQ_HZ=50
++ HIL_MODE=injected
++ MAP_EDITOR_DISPLAY=:0
++ RESTART_DOCKER=1
++ HIL_PROCESS_PATTERNS=("mcap_recorder.py" "hil_compare_hub" "gps_map_editor" "${MAP_EDITOR_BIN##*/}")
++ RED='\033[0;31m'
++ GREEN='\033[0;32m'
++ YELLOW='\033[1;33m'
++ NC='\033[0m'
++ main
++ echo ========================================
+========================================
++ echo 'HiL 互锁启动脚本'
+HiL 互锁启动脚本
++ echo ========================================
+========================================
++ echo 配置：
+配置：
++ echo '  Docker 容器: autoware_sim'
+  Docker 容器: autoware_sim
++ echo '  Orin: jetson@192.168.100.2 (192.168.100.2)'
+  Orin: jetson@192.168.100.2 (192.168.100.2)
++ echo '  模式: injected'
+  模式: injected
++ echo '  端口: 控制=5600, 地图请求=5601, 对比=5603'
+  端口: 控制=5600, 地图请求=5601, 对比=5603
++ echo '  Docker 地图: /home/aw/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap'
+  Docker 地图: /home/aw/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap
++ echo '  Editor 地图: /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap'
+  Editor 地图: /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap
++ echo ''
+
++ cleanup_local_ports
++ log_step '步骤 1/7: 清理本地端口 (5600, 5601, 5603)'
++ echo -e '\n\033[0;32m=== 步骤 1/7: 清理本地端口 (5600, 5601, 5603) ===\033[0m'
+
+[0;32m=== 步骤 1/7: 清理本地端口 (5600, 5601, 5603) ===[0m
++ [[ -f /tmp/ssh_clean_config ]]
++ [[ -f /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap ]]
++ grep -q 'format_version: hil_map_v1' /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap
++ grep -q segments: /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap
++ [[ -x /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/build_hil/gps_map_editor ]]
++ cleanup_hil_processes
++ local pattern pid
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f mcap_recorder.py
+++ true
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f hil_compare_hub
+++ true
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f gps_map_editor
+++ true
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f gps_map_editor
+++ true
++ [[ 4 -gt 0 ]]
++ sleep 1
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f mcap_recorder.py
+++ true
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f hil_compare_hub
+++ true
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f gps_map_editor
+++ true
++ for pattern in "${HIL_PROCESS_PATTERNS[@]}"
++ IFS=
++ read -r pid
+++ pgrep -u wayne -f gps_map_editor
+++ true
++ sleep 1
++ local port pids owners
++ for port in $CONTROL_PORT $MAP_REQUEST_PORT $COMPARE_PORT
++ udp_port_listeners 5600
++ local port=5600
++ grep -q .
++ ss -ulpnH
++ grep ':5600 '
++ true
++ for port in $CONTROL_PORT $MAP_REQUEST_PORT $COMPARE_PORT
++ udp_port_listeners 5601
++ local port=5601
++ grep -q .
++ ss -ulpnH
++ grep ':5601 '
+++ grep -oP 'pid=\K[0-9]+'
+++ udp_port_listeners 5601
+++ local port=5601
+++ ss -ulpnH
+++ sort -u
+++ grep ':5601 '
+++ true
++ pids=
+++ udp_port_owner_names 5601
+++ local port=5601
+++ grep -oP 'pid=\K[0-9]+'
+++ sort -u
+++ udp_port_listeners 5601
+++ local port=5601
+++ xargs -r ps -o comm= -p
+++ tr '\n' ' '
+++ grep ':5601 '
+++ ss -ulpnH
++ owners=

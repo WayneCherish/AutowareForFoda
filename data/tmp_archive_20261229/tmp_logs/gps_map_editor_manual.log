@@ -1,0 +1,2 @@
+[MAP_LOADED] /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/map/demo_waypoints_debug_match1212.hdmap format=hil_map_v1 scene=demo_waypoints_debug_match1212 routes=1 points=1236 active_points=1236 origin_valid=yes basemap_valid=yes
+[HIL_STARTED] HiL started: VEHICLE_STATE on port 5603, MapRequestServer on port 5601

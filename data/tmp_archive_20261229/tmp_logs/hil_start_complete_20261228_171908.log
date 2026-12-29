@@ -1,0 +1,77 @@
+=== Step 1: 检查环境 ===
+Docker 容器状态：
+autoware_sim	Up 2 hours
+
+检查 5501/5503 端口占用：
+UNCONN 0      0                               0.0.0.0:5501       0.0.0.0:*    users:(("hil_gateway_nod",pid=740858,fd=18))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     
+
+=== Step 2: 启动 MCAP Recorder（监听 5503）===
+MCAP Recorder PID: 846231
+MCAP Recorder 日志：
+[mcap_recorder] listening on 0.0.0.0:5503
+[mcap_recorder] channel: /hil/compare/docker/vehicle_state
+
+=== Step 3: 启动 Map Editor ===
+Map Editor 已在运行
+
+=== Step 4: 启动 Orin ===
+Orin 启动日志（前 30 行）：
+Warning: Permanently added '192.168.100.2' (ED25519) to the list of known hosts.
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+=== hil_orin: bare-metal HiL program ===
+Peer: 192.168.100.1:5500
+Local port: 5500
+Control freq: 50 Hz
+Curve a_lat_max: 1 m/s^2
+Mode: INJECTED POSE (Docker reference)
+Config: /home/jetson/vehicle_params.conf
+Map editor port (for MAP_REQUEST): 5501
+Mirror target: 192.168.100.1:5503
+[MIRROR] mirroring to 192.168.100.1:5503
+[MAP_REQUEST] Sent to 192.168.100.1:5501 request_id=1
+[CONFIG] Loaded from /home/jetson/vehicle_params.conf
+  wheelbase=2.79 max_steer=0.7 a_lat_max=1
+Starting main loop...
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[LOCAL_PLAN] Received (ignored in open-loop mode)
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[LOCAL_PLAN] Received (ignored in open-loop mode)
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[LOCAL_PLAN] Received (ignored in open-loop mode)
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[LOCAL_PLAN] Received (ignored in open-loop mode)
+
+=== Step 5: 验证启动状态 ===
+MCAP Recorder 收到的数据包：
+[mcap_recorder] channel: /hil/compare/docker/vehicle_state
+[mcap_recorder] channel: /hil/compare/docker/msg1
+
+Orin 最新状态：
+Warning: Permanently added '192.168.100.2' (ED25519) to the list of known hosts.
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+[POSE_INJECT] x=-593.378 y=115.206 theta=-2.01468 v=0
+
+=== 启动完成 ===
+MCAP 文件：/tmp/hil_compare_20261228_171909.mcap
+Foxglove 可视化：ros2 run foxglove_bridge foxglove_bridge 或用 foxglove-studio 打开 .mcap 文件

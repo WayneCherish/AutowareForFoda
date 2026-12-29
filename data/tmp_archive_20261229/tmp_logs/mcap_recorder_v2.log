@@ -1,0 +1,2 @@
+[mcap_recorder] listening on 0.0.0.0:5503
+[mcap_recorder] channel: /hil/compare/docker/vehicle_state

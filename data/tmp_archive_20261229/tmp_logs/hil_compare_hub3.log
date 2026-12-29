@@ -1,0 +1,26 @@
+=== hil_compare_hub (synchronized by arc-length s) ===
+Listening on 0.0.0.0:5502
+Threshold: 0.1 m lateral
+[STATE] docker=1 orin=0 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=33 orin=18 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=62 orin=39 | last(orin) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=94 orin=57 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=124 orin=77 | last(orin) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=155 orin=96 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=186 orin=115 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[GLOBAL_TRAJ] #1 12346 pts (interval 0.2 m)
+[STATE] docker=216 orin=135 | last(orin) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=247 orin=154 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=278 orin=173 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=309 orin=192 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=340 orin=211 | last(orin) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=370 orin=231 | last(orin) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=402 orin=249 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=433 orin=268 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=463 orin=288 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=493 orin=308 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=524 orin=327 | last(orin) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=555 orin=346 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[STATE] docker=586 orin=365 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000
+[GLOBAL_TRAJ] #2 12346 pts (interval 0.2 m)
+[STATE] docker=617 orin=384 | last(docker) s=0.0 x=-591.84 y=109.50 v=0.00 lat=+0.000

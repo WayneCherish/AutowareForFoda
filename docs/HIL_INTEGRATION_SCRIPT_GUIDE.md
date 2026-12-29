@@ -105,15 +105,57 @@ sudo fuser -v 5600/udp 5601/udp 5603/udp
 sudo fuser -k 5600/udp 5601/udp 5603/udp
 ```
 
+### 1.6 手动关闭 Map Editor（推荐）
+
+为避免重复启动的 Map Editor 同时占用 `5603` 对比端口，运行大脚本前建议先手动关闭旧实例。此操作只影响当前用户启动的 `gps_map_editor`，不会删除镜像、地图或 Docker 容器。
+
+**操作位置**: `[Host]` (NUC 主机)
+
+```bash
+MAP_EDITOR_BIN="/home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/build_hil/gps_map_editor"
+MAP_EDITOR_REAL="$(readlink -f "$MAP_EDITOR_BIN")"
+
+# 先正常关闭；等待 3 秒后仍未退出的实例再强制关闭。
+for proc in /proc/[0-9]*; do
+  pid="${proc##*/}"
+  exe="$(readlink -f "$proc/exe" 2>/dev/null || true)"
+  [[ "$exe" == "$MAP_EDITOR_REAL" ]] || continue
+  kill "$pid" 2>/dev/null || true
+done
+sleep 3
+
+for proc in /proc/[0-9]*; do
+  pid="${proc##*/}"
+  exe="$(readlink -f "$proc/exe" 2>/dev/null || true)"
+  [[ "$exe" == "$MAP_EDITOR_REAL" ]] || continue
+  kill -KILL "$pid" 2>/dev/null || true
+done
+
+# 最终校验：预期输出 Map Editor count: 0
+count=0
+for proc in /proc/[0-9]*; do
+  exe="$(readlink -f "$proc/exe" 2>/dev/null || true)"
+  [[ "$exe" == "$MAP_EDITOR_REAL" ]] && count=$((count + 1))
+done
+echo "Map Editor count: $count"
+```
+
+也可以直接关闭 Map Editor 窗口。窗口关闭后，再执行上面的校验命令，确认 `Map Editor count: 0`。只有校验通过后，才继续执行下文的启动脚本。
+
+`tools/hil_start_all.sh` 自身也会执行一次精确清理，并在清理失败或启动后发现多于 1 个实例时停止；手动关闭是推荐的第一道操作，脚本清理是第二道保护。
+
 ---
 
 ## 二、脚本位置与权限
 
-**脚本路径**: `/home/wayne/hil_interlocked_start.sh`
+**当前脚本路径**: `/home/wayne/.cache/awtest/ws/autoware/src/local-rtk/tools/hil_start_all.sh`
+
+`/home/wayne/hil_interlocked_start.sh` 是早期手工整合脚本，已不再作为本手册的推荐入口。除非明确进行旧脚本对照测试，否则不要运行它。
 
 **确认执行权限**:
 ```bash
-chmod +x /home/wayne/hil_interlocked_start.sh
+HIL_SCRIPT="/home/wayne/.cache/awtest/ws/autoware/src/local-rtk/tools/hil_start_all.sh"
+chmod +x "$HIL_SCRIPT"
 ```
 
 ---
@@ -125,17 +167,19 @@ chmod +x /home/wayne/hil_interlocked_start.sh
 **操作位置**: `[Host]` (在 NUC 上运行，不在容器内)
 
 ```bash
-cd /home/wayne
-./hil_interlocked_start.sh
+HIL_SCRIPT="/home/wayne/.cache/awtest/ws/autoware/src/local-rtk/tools/hil_start_all.sh"
+cd /home/wayne/.cache/awtest/ws/autoware/src/local-rtk
+bash "$HIL_SCRIPT"
 ```
 
 **脚本执行步骤**:
 
 1. **配置显示**: 打印当前使用的容器名、IP、端口、模式
 2. **环境清理**:
-   - 清理本地旧进程 (`mcap_recorder.py`, `hil_compare_hub`, `gps_map_editor`)
-   - 清理 Orin 上的旧进程 (`hil_main`)
-   - 重置 Docker 容器 `autoware_sim` (如果 `RESTART_DOCKER=1`)
+   - 精确清理当前用户启动的 `build_hil/gps_map_editor`
+   - 清理本地残留 `hil_compare_hub` / `hil_gateway`
+   - 清理 Orin 上的旧 `hil_main_new`
+   - 重置并重新创建 Docker 容器 `autoware_sim`
 3. **Docker 启动**:
    - 启动容器 `autoware_sim`
    - 在容器内启动 ROS 2 launch (`rtk_nav.launch.xml`)
@@ -415,18 +459,21 @@ while True:
 可以通过环境变量覆盖默认配置：
 
 ```bash
+HIL_SCRIPT="/home/wayne/.cache/awtest/ws/autoware/src/local-rtk/tools/hil_start_all.sh"
+
 # 示例：使用 injected 模式，降低控制频率到 30 Hz
-HIL_MODE=injected CONTROL_FREQ_HZ=30 ./hil_interlocked_start.sh
+HIL_MODE=injected CONTROL_FREQ_HZ=30 bash "$HIL_SCRIPT"
 
 # 示例：跳过 Orin 启动（仅测试 Docker + Map Editor）
-SKIP_ORIN=1 ./hil_interlocked_start.sh
+SKIP_ORIN=1 bash "$HIL_SCRIPT"
 ```
 
-**关键环境变量**:
-- `HIL_MODE`: `injected` 或 `autonomous` (默认 `injected`)
+**关键环境变量或参数**:
+- `HIL_MODE`: `injected` 或 `autonomous` (脚本默认 `autonomous`)
 - `CONTROL_FREQ_HZ`: 控制循环频率 (默认 `50`)
-- `RESTART_DOCKER`: 是否重启容器 (默认 `1`)
-- `SKIP_ORIN`: 跳过 Orin 启动 (默认 `0`)
+- `--mode=injected|autonomous`: 通过命令行指定模式
+- `--skip-orin`: 跳过 Orin 启动
+- `--skip-orin-start`: 只校验 Orin 已部署版本，不重启 Orin 进程
 
 ### 6.2 修改脚本默认值
 
@@ -501,15 +548,15 @@ pkill -f mcap_recorder.py
 ### 9.2 完全重启
 
 ```bash
-# 使用脚本的清理功能
-# 脚本会自动执行：
-# 1. 清理本地进程
-# 2. 清理 Orin 进程
-# 3. 重置 Docker 容器
-# 4. 重新启动所有组件
+# 使用当前脚本的清理功能。脚本会自动执行：
+# 1. 重置 Docker 容器
+# 2. 精确清理 Map Editor
+# 3. 清理本地及 Orin 残留进程
+# 4. 按 Docker -> Map Editor -> Orin 的顺序重新启动
 
-cd /home/wayne
-./hil_interlocked_start.sh
+HIL_SCRIPT="/home/wayne/.cache/awtest/ws/autoware/src/local-rtk/tools/hil_start_all.sh"
+cd /home/wayne/.cache/awtest/ws/autoware/src/local-rtk
+bash "$HIL_SCRIPT"
 ```
 
 ---

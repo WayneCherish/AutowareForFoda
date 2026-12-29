@@ -274,7 +274,7 @@ HilHeader:
 | 端口 | 方向 | 绑定方 | 用途 |
 |------|------|--------|------|
 | **5600** | Docker ↔ Orin | Orin | 控制平面 (GLOBAL_TRAJ, POSE_CMD, CONTROL_CMD) |
-| **5601** | Orin → Docker | Docker `hil_gateway` | 地图请求 (MAP_REQUEST → 回复 GLOBAL_TRAJ) |
+| **5601** | Orin → NUC | Map Editor (Host) | 地图请求 (MAP_REQUEST → Map Editor 回复 MAP_META + GLOBAL_TRAJ) |
 | **5603** | Docker + Orin → NUC | Map Editor / MCAP recorder | 对比镜像 (VEHICLE_STATE, DIAG_SNAPSHOT) |
 
 **历史端口迁移**: 5500/5501/5503 → 5600/5601/5603 (规避孤儿 socket 记录)
@@ -309,7 +309,6 @@ CycloneDDS 用于 Docker 容器内 ROS 2 节点间通信:
   - `target_port`: Orin 控制端口 (默认 5600)
   - `mirror_ip`: 镜像目标 IP (默认 127.0.0.1)
   - `mirror_port`: 镜像端口 (默认 5603)
-  - `map_request_port`: MAP_REQUEST 监听端口 (默认 5601)
   - `global_traj_resend_hz`: 轨迹重发频率 (默认 0.033 Hz = 30s)
 - **订阅**:
   - `/rtk_nav/full_route` (nav_msgs/Path) → 转换为 GLOBAL_TRAJ
@@ -317,6 +316,8 @@ CycloneDDS 用于 Docker 容器内 ROS 2 节点间通信:
 - **发布**:
   - UDP :5600 → Orin (GLOBAL_TRAJ, POSE_CMD)
   - UDP :5603 → Map Editor (VEHICLE_STATE 镜像)
+
+**注意**: Map Editor (Host 侧) 绑定 UDP 5601 监听 MAP_REQUEST，并直接回复 MAP_META + GLOBAL_TRAJ，不再经过 Docker hil_gateway。
 
 **RViz2 插件 (rtk_rviz_plugin)**:
 - OperationMode 按钮 (INIT/STOP/AUTO)
@@ -387,17 +388,17 @@ T=3s   创建/启动 Docker 容器 autoware_sim
 T=5s   启动 Docker 内 ROS 2 launch (rtk_nav.launch.xml)
          ├─ 加载 lanelet2 地图 + hdmap 地图
          ├─ 启动 RTK 导航栈
-         ├─ 启动 hil_gateway (绑定 UDP 5601)
+         ├─ 启动 hil_gateway (发送 GLOBAL_TRAJ/POSE_CMD 到 Orin)
          └─ 启动 RViz2
-T=15s  验证 Docker 就绪 (日志: "MAP_REQUEST server listening")
-T=18s  启动 Map Editor (加载 .hdmap, 绑定 UDP 5603)
-T=22s  验证 Map Editor 就绪
+T=15s  验证 Docker 就绪 (日志: "hil_gateway started")
+T=18s  启动 Map Editor (加载 .hdmap, 绑定 UDP 5601 + 5603)
+T=22s  验证 Map Editor 就绪 (日志: "MAP_REQUEST server listening on :5601")
 T=25s  SSH 启动 Orin hil_main_new
          ├─ 配置 socket buffer (rmem_max=16MB)
          ├─ 绑定 UDP 5600
-         ├─ 发送 MAP_REQUEST 到 192.168.100.1:5601
+         ├─ 发送 MAP_REQUEST 到 192.168.100.1:5601 (Map Editor)
          └─ 进入 50 Hz 主循环
-T=30s  Orin 收到 GLOBAL_TRAJ 回复 (Docker hil_gateway 响应)
+T=30s  Orin 收到 MAP_META + GLOBAL_TRAJ 回复 (Map Editor 响应)
 T=32s  验证数据流 (Docker mirror + Orin [STATE] 日志)
 T=35s  脚本完成，用户操作 RViz
 ```

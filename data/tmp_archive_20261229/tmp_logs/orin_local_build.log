@@ -1,0 +1,25 @@
+mkdir -p build
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c ../hil_transport/src/udp_transport.cpp -o build/udp_transport.o
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c ../hil_core/src/vehicle_model.cpp -o build/vehicle_model.o
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c src/diag_snapshot.cpp -o build/diag_snapshot.o
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c src/local_path.cpp -o build/local_path.o
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c src/main.cpp -o build/main.o
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c src/path_planner.cpp -o build/path_planner.o
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c src/pose_injector.cpp -o build/pose_injector.o
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include -c src/route_store.cpp -o build/route_store.o
+src/main.cpp: In function ‘int main(int, char**)’:
+src/main.cpp:222:12: warning: variable ‘max_steer’ set but not used [-Wunused-but-set-variable]
+  222 |     double max_steer = 0.5;
+      |            ^~~~~~~~~
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include test/test_local_path.cpp build/local_path.o -o build/test_local_path
+src/path_planner.cpp: In member function ‘orin8g::ControlTarget orin8g::PathPlanner::plan(double, double, const std::vector<hil_core::Waypoint>&, size_t, double, double, double) const’:
+src/path_planner.cpp:18:12: warning: unused parameter ‘lookahead_distance’ [-Wunused-parameter]
+   18 |     double lookahead_distance
+      |     ~~~~~~~^~~~~~~~~~~~~~~~~~
+src/main.cpp: At global scope:
+src/main.cpp:79:15: warning: ‘double projectOntoRoute(const std::vector<hil_core::Waypoint>&, double, double, double&, uint32_t&)’ defined but not used [-Wunused-function]
+   79 | static double projectOntoRoute(const std::vector<Waypoint>& wps,
+      |               ^~~~~~~~~~~~~~~~
+g++ -std=c++17 -O2 -Wall -Wextra -I include -I build -I ../hil_transport/include -I ../hil_core/include build/diag_snapshot.o build/local_path.o build/main.o build/path_planner.o build/pose_injector.o build/route_store.o build/udp_transport.o build/vehicle_model.o -o build/orin8g_in_loop -lpthread
+Orin source digest: 759f66af5f7946f86af9628afb140e6e232e99c1e62dc3c41b2d9f4cfa4f0d27
+Orin binary digest: 6940eafe02d2d51dddbb1d434fd156240789de684ae5fc722a68c53259ba8076

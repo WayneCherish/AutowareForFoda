@@ -1,0 +1,7 @@
+=== orin8g_in_loop: HiL lower-computer (no vehicle model) ===
+Peer: 127.0.0.1:6500
+Local port: 5500
+Control freq: 50 Hz
+[MAP_REQUEST] sent to 127.0.0.1:6501
+[RX] GLOBAL_TRAJ: 100 waypoints, inf m
+[CTRL] pose=(2,0) v=2 steer=0.5 v_target=0.947634 gate_hold=0

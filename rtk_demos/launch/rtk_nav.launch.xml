@@ -24,6 +24,7 @@
   <arg name="hil_mirror_ip" default="" description="Optional comparison mirror endpoint IP (empty = disabled). E.g. 127.0.0.1 when the hub runs on the same host as the container."/>
   <arg name="hil_mirror_port" default="5603" description="Comparison mirror UDP port (hil_compare_hub listens here)"/>
   <arg name="hil_map_request_port" default="5601" description="Docker MAP_REQUEST server UDP port used by Orin"/>
+  <arg name="hil_enable_map_request_server" default="false" description="Opt in to Docker MAP_REQUEST service. Disabled when Map Editor owns the map-request port."/>
   <arg name="hil_state_mirror_hz" default="50.0" description="Optional Docker reference state mirror rate; 0 follows source Odometry rate"/>
 
   <include file="$(find-pkg-share rtk_demos)/launch/rtk_simulation.launch.xml">
@@ -47,7 +48,7 @@
     <param name="target_port" value="$(var hil_target_port)"/>
     <param name="source_id" value="1"/>
     <param name="global_traj_resend_hz" value="$(var hil_global_traj_resend_hz)"/>
-    <param name="enable_map_request_server" value="true"/>
+    <param name="enable_map_request_server" value="$(var hil_enable_map_request_server)"/>
     <param name="map_request_port" value="$(var hil_map_request_port)"/>
     <param name="mirror_ip" value="$(var hil_mirror_ip)"/>
     <param name="mirror_port" value="$(var hil_mirror_port)"/>

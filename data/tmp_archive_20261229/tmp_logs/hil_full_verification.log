@@ -1,0 +1,122 @@
+=== HiL preflight ===
+Cleaning up existing HiL processes...
+Found existing container: autoware_sim
+autoware_sim
+Cleaned up container: autoware_sim
+Cleaning existing Map Editor instances (exact executable: /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor/build_hil/gps_map_editor)...
+Map Editor cleanup also covers project builds under: /home/wayne/.cache/awtest/ws/autoware/src/local/tools/gps_map_editor
+Map Editor cleanup verified: 0 instances
+Checking for existing Orin processes...
+Cleanup complete.
+Network: NUC=192.168.100.1 Orin=192.168.100.2 control=5600 compare=5603
+Creating fresh container: autoware_sim
+514211bd2f4d6f93c979f5d77e205577a4ce4ce24d61a8b3ea0f0542184d68e9
+Waiting 3 seconds for container to start...
+
+=== 1/3 Docker: RTK + hil_gateway (mode=autonomous) ===
+Started Docker RTK/HiL launch. RViz buttons remain available after startup.
+Waiting 5 seconds for hil_gateway to initialize...
+
+=== 2/3 Map Editor (map_port=5601, compare_port=5603) ===
+Started Map Editor (PID 108). Log: /tmp/gps_map_editor_hil.log
+It listens on comparison port 5603 and provides map service on 5601.
+Waiting 3 seconds for Map Editor to bind ports...
+Map Editor singleton verified: PID=108, count=1
+Map Editor steady PID verified: PID=108
+
+=== 3/3 Orin (mode=autonomous) ===
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Orin build OK: build_id=20261229T041316Z-nogit target=aarch64-linux-gnu source_sha256=df0801746107f665f2bff06d5e5909c663e2407d8da7cb14e6ac2239e65ccc95 binary_sha256=256973877e33472c37a7572fd77b9cd126d98a1ab97b2f4ce3b9d68a7a516d90
+Orin runtime config: binary reads /home/jetson/vehicle_params.conf (env ORIN_VEHICLE_CONFIG)
+Configuring Orin socket buffer to 16777216 bytes...
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper
+WARNING: Failed to set socket buffer. Run manually: sudo sysctl -w net.core.rmem_max=16777216
+Socket buffer OK: rmem_max=16777216
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Orin started: PID=3100511 log=/tmp/hil_orin_start.log
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Orin startup identity OK: PID=3100511 build_id=20261229T041316Z-nogit source_sha256=df0801746107f665f2bff06d5e5909c663e2407d8da7cb14e6ac2239e65ccc95
+
+=== Manual verification ===
+1. In RViz (Docker), reset/initialize the vehicle as needed, then press the navigation button.
+2. In Map Editor, verify Docker (blue) and Orin (red) comparison data are visible.
+   - Mode=autonomous: Orin integrates its own pose from Docker's global trajectory.
+   - Mode=injected: Orin uses Docker's POSE_CMD as current_state, only outputs control commands.
+3. On the NUC, record the run:
+   python3 /home/wayne/.cache/awtest/ws/autoware/src/local-rtk/hil_gateway/tools/mcap_recorder.py \
+     5603 /tmp/hil_compare_$(date +%Y%m%d_%H%M%S).mcap --stats-seconds 10
+4. Check the startup-validated log for POSE_CMD reception (if mode=injected):
+   ssh -F /tmp/ssh_clean_config jetson@192.168.100.2 'tail -f /tmp/hil_orin.log | grep POSE_INJECT'
+
+This launch uses a dedicated log first, so an old log cannot mask a stale
+binary. After a successful identity check, the same process continues running
+and writes to that dedicated log. Use it for troubleshooting:
+  ssh -F /tmp/ssh_clean_config jetson@192.168.100.2 'tail -f /tmp/hil_orin_start.log'
+
+If Orin is already running, restart it after rebuilding with the new binary so
+the state mirror rate and mode take effect. Use --skip-orin-start only to
+validate a deployed build without changing the running simulation.
+
+Note: Docker hil_gateway source now defaults to global_traj_resend_hz=0.033 (30s).
+If the container was built before this change, pass the parameter explicitly:
+  ros2 launch rtk_demos rtk_nav.launch.xml ... hil_gateway__global_traj_resend_hz:=0.033
+
+One-time Orin socket buffer setup (persistent after reboot):
+  ssh -F /tmp/ssh_clean_config jetson@192.168.100.2 \
+    'echo "net.core.rmem_max=16777216" | sudo tee /etc/sysctl.d/99-hil.conf && \
+     echo "net.core.rmem_default=16777216" | sudo tee -a /etc/sysctl.d/99-hil.conf && \
+     sudo sysctl -p /etc/sysctl.d/99-hil.conf'

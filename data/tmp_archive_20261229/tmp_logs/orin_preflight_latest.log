@@ -1,0 +1,32 @@
+=== HiL preflight ===
+Network: NUC=192.168.100.1 Orin=192.168.100.2 control=5600 compare=5603
+
+=== 3/3 Orin command (mode=autonomous) ===
+Orin build OK: build_id=20261229T035704Z-nogit target=aarch64-linux-gnu source_sha256=3d40ed9854358b032e05d52cfd84d8f597544d45a2f7550baa0d0db29fb60ead binary_sha256=bc11bf81fa51a4850ef920f2c89ee0ade39546f892ba769df2c99137448761f5
+
+=== Manual verification ===
+1. In RViz (Docker), reset/initialize the vehicle as needed, then press the navigation button.
+2. In Map Editor, verify Docker (blue) and Orin (red) comparison data are visible.
+   - Mode=autonomous: Orin integrates its own pose from Docker's global trajectory.
+   - Mode=injected: Orin uses Docker's POSE_CMD as current_state, only outputs control commands.
+3. On the NUC, record the run:
+   python3 /home/wayne/.cache/awtest/ws/autoware/src/local-rtk/hil_gateway/tools/mcap_recorder.py \
+     5603 /tmp/hil_compare_$(date +%Y%m%d_%H%M%S).mcap --stats-seconds 10
+4. Check Orin log for POSE_CMD reception (if mode=injected):
+   ssh -F /tmp/ssh_clean_config jetson@192.168.100.2 'tail -f /tmp/hil_orin.log | grep POSE_INJECT'
+
+Orin startup command (positional arguments; see the binary source for exact order):
+  ssh -F /tmp/ssh_clean_config jetson@192.168.100.2 'ORIN_BUILD_INFO=/home/jetson/hil_main_new.build_info nohup /home/jetson/hil_main_new   192.168.100.1 5600 5600   192.168.100.1 5603 50   2.79 0.70 1.5 10.0 60.0 35.0 50   > /tmp/hil_orin.log 2>&1 &'
+
+If Orin is already running, restart it after rebuilding with the new binary so
+the state mirror rate and mode take effect.
+
+Note: Docker hil_gateway source now defaults to global_traj_resend_hz=0.033 (30s).
+If the container was built before this change, pass the parameter explicitly:
+  ros2 launch rtk_demos rtk_nav.launch.xml ... hil_gateway__global_traj_resend_hz:=0.033
+
+One-time Orin socket buffer setup (persistent after reboot):
+  ssh -F /tmp/ssh_clean_config jetson@192.168.100.2 \
+    'echo "net.core.rmem_max=16777216" | sudo tee /etc/sysctl.d/99-hil.conf && \
+     echo "net.core.rmem_default=16777216" | sudo tee -a /etc/sysctl.d/99-hil.conf && \
+     sudo sysctl -p /etc/sysctl.d/99-hil.conf'

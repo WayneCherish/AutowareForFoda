@@ -1,0 +1,3 @@
+=== HiL preflight ===
+Network: NUC=192.168.100.1 Orin=192.168.100.2 control=5600 compare=5603
+ERROR: container autoware_sim is not running

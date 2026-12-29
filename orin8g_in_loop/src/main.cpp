@@ -33,6 +33,8 @@
 #include "path_planner.hpp"
 #include "control_scheduler.hpp"
 #include "diag_snapshot.hpp"
+#include "hil_core/vehicle_config_loader.hpp"
+#include "build_info_generated.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -49,6 +51,23 @@
 using namespace hil_transport;
 using namespace hil_core;
 using namespace orin8g;
+
+static void printBuildInfo() {
+    const char* external_build_info = std::getenv("ORIN_BUILD_INFO");
+    std::cout << "[BUILD_INFO] build_id=" << kBuildId
+              << " build_time_utc=" << kBuildTimeUtc
+              << " git=" << kGitCommit
+              << " branch=" << kGitBranch
+              << " worktree=" << kGitDirty
+              << " target=" << kCompilerTarget
+              << " source_sha256=" << kSourceDigest
+              << " external_build_info="
+              << (external_build_info && *external_build_info ? external_build_info : "not-set")
+              << std::endl;
+    std::cout << "[BUILD_INFO] Note: the exact final binary SHA256 is recorded in the "
+                 "external build-info file and verified before startup."
+              << std::endl;
+}
 
 std::atomic<bool> g_running{true};
 void signalHandler(int) { g_running = false; }
@@ -190,6 +209,7 @@ static void sendDiagSnapshot(
 
 int main(int argc, char** argv) {
     std::signal(SIGINT, signalHandler);
+    printBuildInfo();
 
     // Parse arguments
     std::string peer_ip = "172.16.21.250";
@@ -199,13 +219,20 @@ int main(int argc, char** argv) {
     uint16_t mirror_port = 5502;
     double control_freq_hz = 50.0;
     int64_t pose_timeout_ms = 500;
-    double wheelbase = 3.0;
-    double max_steer = 0.5;
-    double preview_time_s = 1.5;
+    // Runtime values are loaded from the shared vehicle configuration below.
+    // These defaults are only a safety net when the config file is unavailable.
+    hil_core::VehicleConfig vehicle_cfg;
+    hil_core::CurveSpeedParams curve_cfg;
+    hil_core::setDefaultVehicleConfig(vehicle_cfg);
+    curve_cfg.a_lat_max = 1.0;
+    double wheelbase = vehicle_cfg.wheelbase;
+    double max_steer = vehicle_cfg.max_steer;
     double window_back_m = 10.0;
     double window_fwd_m = 60.0;
-    double max_steer_deg = 35.0;
     double state_mirror_hz = 0.0;
+    double planner_preview_min = 4.0;
+    double planner_preview_max = 20.0;
+    double planner_preview_gain = 1.5;
 
     if (argc > 1) peer_ip = argv[1];
     if (argc > 2) peer_port = static_cast<uint16_t>(std::stoi(argv[2]));
@@ -213,18 +240,48 @@ int main(int argc, char** argv) {
     if (argc > 4) mirror_ip = argv[4];
     if (argc > 5) mirror_port = static_cast<uint16_t>(std::stoi(argv[5]));
     if (argc > 6) control_freq_hz = std::stod(argv[6]);
-    if (argc > 7) wheelbase = std::stod(argv[7]);
-    if (argc > 8) max_steer = std::stod(argv[8]);
-    if (argc > 9) preview_time_s = std::stod(argv[9]);
-    if (argc > 10) window_back_m = std::stod(argv[10]);
-    if (argc > 11) window_fwd_m = std::stod(argv[11]);
-    if (argc > 12) max_steer_deg = std::stod(argv[12]);
+    // argv 7/8 are optional CLI overrides (0 = use config file value).
+    if (argc > 7) { double v = std::stod(argv[7]); if (v > 0.0) wheelbase = v; }
+    if (argc > 8) { double v = std::stod(argv[8]); if (v > 0.0) max_steer = v; }
+    // Arguments 9-10 are accepted for startup-script compatibility but are not
+    // used by the local-path extractor; its window is fixed by the caller.
+    if (argc > 11) window_back_m = std::stod(argv[11]);
+    if (argc > 12) window_fwd_m = std::stod(argv[12]);
     if (argc > 13) state_mirror_hz = std::stod(argv[13]);
+
+    const char* config_path_env = std::getenv("ORIN_VEHICLE_CONFIG");
+    const std::string config_path = config_path_env && *config_path_env
+        ? config_path_env : "/home/jetson/vehicle_params.conf";
+    if (hil_core::loadVehicleConfig(config_path, vehicle_cfg, curve_cfg,
+                                    planner_preview_min, planner_preview_max,
+                                    planner_preview_gain)) {
+        // Config file provides defaults; CLI overrides (if > 0) win.
+        if (!(argc > 7 && std::stod(argv[7]) > 0.0)) wheelbase = vehicle_cfg.wheelbase;
+        if (!(argc > 8 && std::stod(argv[8]) > 0.0)) max_steer = vehicle_cfg.max_steer;
+    } else {
+        std::cerr << "[WARN] failed to load vehicle config: " << config_path
+                  << "; using defaults" << std::endl;
+    }
+
+    if (wheelbase <= 0.0 || max_steer <= 0.0 || max_steer > M_PI / 2.0 ||
+        window_back_m < 0.0 || window_fwd_m <= 0.0) {
+        std::cerr << "Invalid vehicle/window configuration" << std::endl;
+        return 1;
+    }
 
     std::cout << "=== orin8g_in_loop: HiL lower-computer (no vehicle model) ===" << std::endl;
     std::cout << "Peer: " << peer_ip << ":" << peer_port << std::endl;
     std::cout << "Local port: " << local_port << std::endl;
     std::cout << "Control freq: " << control_freq_hz << " Hz" << std::endl;
+    std::cout << "Vehicle: wheelbase=" << wheelbase << " m max_steer=" << max_steer
+              << " rad (" << max_steer * 180.0 / M_PI << " deg)" << std::endl;
+    std::cout << "Config: " << config_path
+              << " a_lat_max=" << curve_cfg.a_lat_max
+              << " preview=[gain=" << planner_preview_gain
+              << " min=" << planner_preview_min
+              << " max=" << planner_preview_max << "]" << std::endl;
+    std::cout << "Local window: back=" << window_back_m << " m fwd=" << window_fwd_m << " m"
+              << std::endl;
     std::cout << "State mirror: "
               << (state_mirror_hz > 0.0 ? std::to_string(state_mirror_hz) + " Hz" : "control rate")
               << std::endl;
@@ -254,11 +311,14 @@ int main(int argc, char** argv) {
     PoseInjector pose_injector;
     RouteStore route_store;
     LocalPathExtractor local_path_extractor;
-    PathPlanner path_planner;
     PathPlannerConfig planner_cfg;
     planner_cfg.wheelbase = wheelbase;
-    planner_cfg.max_steer = max_steer_deg * M_PI / 180.0;
-    planner_cfg.preview_time_s = preview_time_s;
+    planner_cfg.max_steer = max_steer;
+    planner_cfg.a_lat_max = curve_cfg.a_lat_max;
+    planner_cfg.preview_gain = planner_preview_gain;
+    planner_cfg.preview_min_m = planner_preview_min;
+    planner_cfg.preview_max_m = planner_preview_max;
+    PathPlanner path_planner(planner_cfg);
 
     // Shared state for control thread
     auto lifecycle = std::make_shared<std::atomic<LifecycleState>>(LifecycleState::WAIT_MAP);
@@ -437,9 +497,13 @@ int main(int argc, char** argv) {
             return;
         }
 
-        // Extract local path
+        // Extract local path. The shared config uses a speed-adaptive preview:
+        // preview = clamp(gain * v + min, max), matching the Docker-side
+        // lookahead convention without maintaining a second fixed-time model.
         double lookahead_distance = std::clamp(
-            pose.v * preview_time_s, 4.0, 20.0);
+            planner_cfg.preview_gain * std::fabs(pose.v) + planner_cfg.preview_min_m,
+            planner_cfg.preview_min_m,
+            planner_cfg.preview_max_m);
 
         LocalPath lp = local_path_extractor.extract(
             route->waypoints,
