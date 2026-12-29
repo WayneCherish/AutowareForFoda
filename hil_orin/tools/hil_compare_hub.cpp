@@ -1,7 +1,7 @@
 /**
  * hil_compare_hub: synchronized Docker<->Orin trajectory comparison harness.
  *
- * Listens on a single UDP port (default 5502, the comparison mirror) that both
+ * Listens on a single UDP port (default 5603, the comparison mirror) that both
  * sides copy their VEHICLE_STATE into:
  *   - Docker hil_gateway mirrors its simulated VEHICLE_STATE (source_id=1)
  *   - Orin hil_orin mirrors its real VEHICLE_STATE (source_id=2)
@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 
-    uint16_t local_port = 5502;
+    uint16_t local_port = 5603;
     double duration_s = 0.0;
     double threshold_m = 0.10;
     if (argc > 1) local_port = static_cast<uint16_t>(std::stoi(argv[1]));

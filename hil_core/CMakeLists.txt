@@ -11,6 +11,7 @@ add_library(hil_core STATIC
   src/controller.cpp
   src/speed_controller.cpp
   src/consistency.cpp
+  src/vehicle_config_loader.cpp
 )
 target_include_directories(hil_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -41,3 +42,4 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/hil_coreConfig.cmake"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hil_coreConfig.cmake"
   DESTINATION lib/cmake/hil_core
 )
+install(DIRECTORY config/ DESTINATION config)

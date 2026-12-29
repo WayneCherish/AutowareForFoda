@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, onSignal);
 
     std::string orin_ip = "127.0.0.1";
-    uint16_t orin_port = 5500;
+    uint16_t orin_port = 5600;
     double target_speed = 6.0;
     int period_ms = 200;
     if (argc > 1) orin_ip = argv[1];

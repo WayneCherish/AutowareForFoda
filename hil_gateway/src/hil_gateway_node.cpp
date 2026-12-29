@@ -61,16 +61,16 @@ public:
   {
     // Parameters
     std::string target_ip = declare_parameter<std::string>("target_ip", "172.16.21.112");
-    int target_port = declare_parameter<int>("target_port", 5500);
+    int target_port = declare_parameter<int>("target_port", 5600);
     // Pose injection must target the lower computer's UDP receive socket.
-    // Keep it separate from map_request_port (default 5501), which is only a
+    // Keep it separate from map_request_port (default 5601), which is only a
     // request/reply control-plane socket and is not the Orin control loop input.
     std::string pose_target_ip = declare_parameter<std::string>("pose_target_ip", target_ip);
     int pose_target_port = declare_parameter<int>("pose_target_port", target_port);
     int source_id = declare_parameter<int>("source_id", 1);
     // Local bind port. Default 0 = ephemeral (kernel picks a free port). The
     // gateway is primarily a sender; it does not need a fixed local port, and
-    // binding the same port as the target (e.g. 5500 on the same host) would
+    // binding the same port as the target (e.g. 5600 on the same host) would
     // make it receive its own datagrams back.
     int local_port = declare_parameter<int>("local_port", 0);
     // Re-broadcast interval for GLOBAL_TRAJ. The route is published once by
@@ -79,16 +79,16 @@ public:
     // N seconds lets late joiners reliably seed their trajectory store.
     double global_traj_resend_hz = declare_parameter<double>("global_traj_resend_hz", 0.2);
     // MAP_REQUEST server port. hil_orin sends MAP_REQUEST to peer_port+1
-    // (default 5501). We listen here explicitly rather than deriving from
+    // (default 5601). We listen here explicitly rather than deriving from
     // local_port (which is 0=ephemeral for the sender socket).
-    int map_request_port = declare_parameter<int>("map_request_port", 5501);
+    int map_request_port = declare_parameter<int>("map_request_port", 5601);
     bool enable_map_request_server = declare_parameter<bool>("enable_map_request_server", true);
     // Optional passive comparison tap. When enabled, each outbound control or
     // cached-route datagram is also sent to this independent UDP endpoint. This
     // lets hil_compare_hub receive the Docker reference and Orin results without
-    // competing for Orin's 5500 control socket.
+    // competing for Orin's 5600 control socket.
     std::string mirror_ip = declare_parameter<std::string>("mirror_ip", "");
-    int mirror_port = declare_parameter<int>("mirror_port", 5502);
+    int mirror_port = declare_parameter<int>("mirror_port", 5603);
     double state_mirror_hz = declare_parameter<double>("state_mirror_hz", 0.0);
 
     // Initialize UDP transport using TransportConfig
@@ -195,7 +195,7 @@ public:
         [this]() { resendGlobalTraj(); });
     }
 
-    // Optional MAP_REQUEST server: listen on the configured port (default 5501)
+    // Optional MAP_REQUEST server: listen on the configured port (default 5601)
     // for datagrams from hil_orin and reply with the cached GLOBAL_TRAJ to the
     // requester's source address. Mirrors the gps_map_editor map-server role.
     if (enable_map_request_server) {
@@ -375,7 +375,7 @@ private:
   }
 
   // ---------------------------------------------------------------------
-  // MAP_REQUEST server (port local_port+1, default 5501).
+  // MAP_REQUEST server (port local_port+1, default 5601).
   // hil_orin sends a MAP_REQUEST datagram on startup; we reply with the cached
   // GLOBAL_TRAJ (chunked) to the requester's source address. This mirrors the
   // gps_map_editor map-server contract so the lower computer can seed its
@@ -445,7 +445,7 @@ private:
     }
     // Reply directly to the requester's source address (not the default peer).
     // Use a dedicated socket bound to 0.0.0.0:map_req_fd_'s port so the reply
-    // originates from the same port Orin expects (5501), and send via the
+    // originates from the same port Orin expects (5601), and send via the
     // shared sendChunked() helper to guarantee the wire layout matches what
     // ChunkReassembler on Orin expects (HilHeader + HilChunkHeader + data).
     sockaddr_in reply{};
@@ -767,7 +767,7 @@ private:
   // MAP_REQUEST server: a small UDP socket on local_port+1 that replies to
   // hil_orin's map requests with the cached GLOBAL_TRAJ.
   int map_req_fd_ = -1;
-  int map_request_port_ = 5501;
+  int map_request_port_ = 5601;
   rclcpp::TimerBase::SharedPtr timer_map_req_;
 
   rclcpp::Subscription<autoware_planning_msgs::msg::Trajectory>::SharedPtr sub_trajectory_;

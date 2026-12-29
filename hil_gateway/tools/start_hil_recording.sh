@@ -3,8 +3,8 @@
 # Run this in a separate terminal on the HOST (not inside container)
 #
 # Prerequisites:
-#   - Docker autoware_sim running with hil_gateway mirroring to 127.0.0.1:5503
-#   - Orin hil_main running and mirroring to 192.168.100.1:5503
+#   - Docker autoware_sim running with hil_gateway mirroring to 127.0.0.1:5603
+#   - Orin hil_main running and mirroring to 192.168.100.1:5603
 #   - Python3 with mcap library installed (pip3 install mcap)
 #
 # Usage:
@@ -14,7 +14,7 @@
 set -e
 
 OUTPUT="${1:-/tmp/hil_compare_$(date +%Y%m%d_%H%M%S).mcap}"
-PORT=5503
+PORT="${PORT:-5603}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=== HiL MCAP Recording ==="

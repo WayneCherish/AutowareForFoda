@@ -9,9 +9,9 @@ namespace hil_transport {
 // Transport configuration
 struct TransportConfig {
     std::string local_ip = "0.0.0.0";
-    uint16_t local_port = 5500;
+    uint16_t local_port = 5600;
     std::string peer_ip = "127.0.0.1";
-    uint16_t peer_port = 5500;
+    uint16_t peer_port = 5600;
     uint16_t source_id = 1;
     uint32_t max_payload_size = 65536;
 };

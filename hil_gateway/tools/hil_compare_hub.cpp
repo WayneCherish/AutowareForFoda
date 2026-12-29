@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
               << "Packets are written to stdout as framed HiL datagrams.\n"
               << "Pipe into mcap_recorder.py to produce an MCAP file.\n"
               << "Example: " << argv[0]
-              << " 5503 | python3 mcap_recorder.py /tmp/hil_compare.mcap\n";
+              << " 5603 | python3 mcap_recorder.py /tmp/hil_compare.mcap\n";
     return 2;
   }
   const int port = std::atoi(argv[1]);
